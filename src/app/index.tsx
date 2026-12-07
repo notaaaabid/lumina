@@ -1,98 +1,118 @@
-import * as Device from 'expo-device';
-import { Platform, StyleSheet } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import React, { useEffect } from 'react';
+import { View, Text, StyleSheet, Image, ActivityIndicator } from 'react-native';
+import { router } from 'expo-router';
+import { Colors, Typography, Shadows, Radius } from '../constants/theme';
+import { useAuth } from '../context/AuthContext';
 
-import { AnimatedIcon } from '@/components/animated-icon';
-import { HintRow } from '@/components/hint-row';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { WebBadge } from '@/components/web-badge';
-import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+export default function AppEntry() {
+  const { isInitialized, session, role } = useAuth();
 
-function getDevMenuHint() {
-  if (Platform.OS === 'web') {
-    return <ThemedText type="small">use browser devtools</ThemedText>;
-  }
-  if (Device.isDevice) {
-    return (
-      <ThemedText type="small">
-        shake device or press <ThemedText type="code">m</ThemedText> in terminal
-      </ThemedText>
-    );
-  }
-  const shortcut = Platform.OS === 'android' ? 'cmd+m (or ctrl+m)' : 'cmd+d';
+  useEffect(() => {
+    if (!isInitialized) return;
+
+    const timer = setTimeout(() => {
+      if (!session) {
+        router.replace('/(auth)/welcome');
+      } else if (role === 'TEACHER') {
+        router.replace('/(teacher)/dashboard');
+      } else {
+        router.replace('/(student)/home');
+      }
+    }, 900);
+
+    return () => clearTimeout(timer);
+  }, [isInitialized, session, role]);
+
   return (
-    <ThemedText type="small">
-      press <ThemedText type="code">{shortcut}</ThemedText>
-    </ThemedText>
-  );
-}
-
-export default function HomeScreen() {
-  return (
-    <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <ThemedView style={styles.heroSection}>
-          <AnimatedIcon />
-          <ThemedText type="title" style={styles.title}>
-            Welcome to&nbsp;Expo
-          </ThemedText>
-        </ThemedView>
-
-        <ThemedText type="code" style={styles.code}>
-          get started
-        </ThemedText>
-
-        <ThemedView type="backgroundElement" style={styles.stepContainer}>
-          <HintRow
-            title="Try editing"
-            hint={<ThemedText type="code">src/app/index.tsx</ThemedText>}
+    <View style={styles.container}>
+      <View style={styles.centerContent}>
+        {/* Lumina Brand Logo */}
+        <View style={styles.logoBadge}>
+          <Image
+            source={require('../../assets/images/luminatrans.png')}
+            style={styles.logoImage}
+            resizeMode="contain"
           />
-          <HintRow title="Dev tools" hint={getDevMenuHint()} />
-          <HintRow
-            title="Fresh start"
-            hint={<ThemedText type="code">npm run reset-project</ThemedText>}
-          />
-        </ThemedView>
+        </View>
 
-        {Platform.OS === 'web' && <WebBadge />}
-      </SafeAreaView>
-    </ThemedView>
+        <Text style={styles.brandTitle}>LUMINA</Text>
+        <Text style={styles.tagline}>“Learn at your own pace.”</Text>
+
+        <View style={styles.loadingRow}>
+          <ActivityIndicator size="small" color={Colors.primary} />
+          <Text style={styles.loadingText}>Preparing your calm space...</Text>
+        </View>
+      </View>
+
+      <View style={styles.footerWrap}>
+        <Text style={styles.supportNote}>
+          Sensory-safe • AI-Assisted • Teacher-Supported
+        </Text>
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    justifyContent: 'center',
-    flexDirection: 'row',
-  },
-  safeArea: {
-    flex: 1,
-    paddingHorizontal: Spacing.four,
+    backgroundColor: '#F7F7F7',
     alignItems: 'center',
-    gap: Spacing.three,
-    paddingBottom: BottomTabInset + Spacing.three,
-    maxWidth: MaxContentWidth,
+    justifyContent: 'space-between',
+    paddingVertical: 50,
+    paddingHorizontal: 24,
   },
-  heroSection: {
+  centerContent: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    flex: 1,
-    paddingHorizontal: Spacing.four,
-    gap: Spacing.four,
   },
-  title: {
+  logoBadge: {
+    width: 140,
+    height: 140,
+    borderRadius: Radius.xl,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 10,
+    borderWidth: 2,
+    borderColor: '#E5E5E5',
+    ...Shadows.medium,
+    marginBottom: 24,
+  },
+  logoImage: {
+    width: '100%',
+    height: '100%',
+  },
+  brandTitle: {
+    fontSize: 34,
+    fontWeight: '900',
+    color: Colors.textPrimary,
+    letterSpacing: 2,
+    marginBottom: 6,
+  },
+  tagline: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+    marginBottom: 32,
     textAlign: 'center',
   },
-  code: {
-    textTransform: 'uppercase',
+  loadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 10,
   },
-  stepContainer: {
-    gap: Spacing.three,
-    alignSelf: 'stretch',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.four,
-    borderRadius: Spacing.four,
+  loadingText: {
+    ...Typography.caption,
+    color: Colors.textSecondary,
+    marginLeft: 10,
+  },
+  footerWrap: {
+    alignItems: 'center',
+  },
+  supportNote: {
+    ...Typography.small,
+    color: Colors.textMuted,
   },
 });

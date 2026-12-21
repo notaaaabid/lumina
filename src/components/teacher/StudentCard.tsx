@@ -61,12 +61,12 @@ export const StudentCard: React.FC<StudentCardProps> = ({
 
           <View style={styles.statsRow}>
             <View style={styles.statItem}>
-              <Ionicons name="flame" size={13} color="#FF7A00" />
+              <Ionicons name="flame" size={13} color={Colors.butterDark} />
               <Text style={styles.statText}>{streak}d streak</Text>
             </View>
             <Text style={styles.statDot}>•</Text>
             <View style={styles.statItem}>
-              <Ionicons name="flash" size={13} color="#FFB800" />
+              <Ionicons name="flash" size={13} color={Colors.lavenderDark} />
               <Text style={styles.statText}>{totalXP} XP</Text>
             </View>
           </View>
@@ -74,12 +74,12 @@ export const StudentCard: React.FC<StudentCardProps> = ({
       </View>
 
       <View style={styles.topicBox}>
-        <Text style={styles.topicLabel}>RECENT ACTIVITY:</Text>
+        <Text style={styles.topicLabel}>RECENT ACTIVITY</Text>
         <Text style={styles.topicValue}>{recentTopic}</Text>
       </View>
 
       <View style={styles.supportBox}>
-        <Ionicons name="heart" size={12} color={Colors.orangeDark} style={{ marginRight: 4 }} />
+        <Ionicons name="heart" size={12} color={Colors.peachDark} style={{ marginRight: 4 }} />
         <Text style={styles.supportText}>Focus: {supportArea}</Text>
       </View>
 
@@ -108,7 +108,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: Radius.xl,
     padding: 16,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 14,
     ...Shadows.card,
@@ -122,9 +122,9 @@ const styles = StyleSheet.create({
     width: 52,
     height: 52,
     borderRadius: Radius.full,
-    backgroundColor: '#EDF8E9',
+    backgroundColor: Colors.mintLight,
     borderWidth: 1.5,
-    borderColor: Colors.primary,
+    borderColor: Colors.mint,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
@@ -142,18 +142,18 @@ const styles = StyleSheet.create({
   },
   name: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   levelBadge: {
-    backgroundColor: '#EBF4FF',
-    paddingHorizontal: 8,
+    backgroundColor: Colors.lavenderLight,
+    paddingHorizontal: 9,
     paddingVertical: 3,
-    borderRadius: Radius.sm,
+    borderRadius: Radius.full,
   },
   levelText: {
     ...Typography.small,
     fontWeight: '800',
-    color: Colors.blueDark,
+    color: Colors.lavenderDark,
     fontSize: 10,
   },
   statsRow: {
@@ -175,7 +175,7 @@ const styles = StyleSheet.create({
     color: Colors.textMuted,
   },
   topicBox: {
-    backgroundColor: '#F8F9FA',
+    backgroundColor: Colors.surfaceMuted,
     padding: 10,
     borderRadius: Radius.md,
     marginBottom: 8,
@@ -188,7 +188,7 @@ const styles = StyleSheet.create({
   topicValue: {
     ...Typography.caption,
     fontWeight: '700',
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginTop: 2,
   },
   supportBox: {
@@ -198,7 +198,7 @@ const styles = StyleSheet.create({
   },
   supportText: {
     ...Typography.small,
-    color: Colors.orangeDark,
+    color: Colors.peachDark,
     fontWeight: '600',
   },
   actionRow: {

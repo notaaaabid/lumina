@@ -20,12 +20,12 @@ export const ErrorState: React.FC<ErrorStateProps> = ({
   return (
     <View style={[styles.container, style]}>
       <View style={styles.iconCircle}>
-        <Ionicons name="refresh-circle-outline" size={44} color={Colors.red} />
+        <Ionicons name="refresh-circle-outline" size={40} color={Colors.redDark} />
       </View>
       <Text style={styles.title}>{title}</Text>
       <Text style={styles.message}>{message}</Text>
       <PrimaryButton
-        title="TRY AGAIN"
+        title="Try Again"
         onPress={onRetry}
         variant="primary"
         style={styles.retryBtn}
@@ -41,17 +41,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   iconCircle: {
-    width: 80,
-    height: 80,
+    width: 76,
+    height: 76,
     borderRadius: Radius.full,
-    backgroundColor: '#FFECEC',
+    backgroundColor: Colors.redLight,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: Spacing.lg,
   },
   title: {
     ...Typography.title,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     textAlign: 'center',
     marginBottom: 8,
   },

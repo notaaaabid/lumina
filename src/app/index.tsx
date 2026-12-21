@@ -1,27 +1,36 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { View, Text, StyleSheet, Image, ActivityIndicator } from 'react-native';
-import { router } from 'expo-router';
-import { Colors, Typography, Shadows, Radius } from '../constants/theme';
+import { Redirect } from 'expo-router';
+import { Colors, Shadows, Radius } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 
 export default function AppEntry() {
-  const { isInitialized, session, role } = useAuth();
+  const { isLoaded, isInitialized, isSignedIn, session, role, studentProfile, teacherProfile } =
+    useAuth();
 
-  useEffect(() => {
-    if (!isInitialized) return;
+  if (isLoaded && isInitialized) {
+    if (role === 'ADMIN') {
+      return <Redirect href="/(auth)/login" />;
+    }
 
-    const timer = setTimeout(() => {
-      if (!session) {
-        router.replace('/(auth)/welcome');
-      } else if (role === 'TEACHER') {
-        router.replace('/(teacher)/dashboard');
-      } else {
-        router.replace('/(student)/home');
-      }
-    }, 900);
+    if (!isSignedIn || !session) {
+      return <Redirect href="/(auth)/welcome" />;
+    }
 
-    return () => clearTimeout(timer);
-  }, [isInitialized, session, role]);
+    if (role === 'TEACHER') {
+      return (
+        <Redirect
+          href={teacherProfile ? '/(teacher)/dashboard' : '/(teacher)/onboarding'}
+        />
+      );
+    }
+
+    if (studentProfile?.onboardingAssessmentCompleted === false) {
+      return <Redirect href="/(student)/assessment" />;
+    }
+
+    return <Redirect href="/(student)/home" />;
+  }
 
   return (
     <View style={styles.container}>
@@ -96,23 +105,24 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: Colors.textSecondary,
     marginBottom: 32,
-    textAlign: 'center',
   },
   loadingRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 10,
+    gap: 10,
   },
   loadingText: {
-    ...Typography.caption,
+    fontSize: 14,
+    fontWeight: '600',
     color: Colors.textSecondary,
-    marginLeft: 10,
   },
   footerWrap: {
-    alignItems: 'center',
+    paddingBottom: 10,
   },
   supportNote: {
-    ...Typography.small,
+    fontSize: 12,
+    fontWeight: '600',
     color: Colors.textMuted,
+    letterSpacing: 0.5,
   },
 });

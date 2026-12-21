@@ -4,7 +4,7 @@
 // ============================================================================
 
 import React, { createContext, useContext, useState, useCallback } from 'react';
-import { View, Text, StyleSheet, Animated } from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
 import { Colors, Radius, Typography, Shadows } from '../constants/theme';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -69,14 +69,14 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const getToastColors = (type: ToastType) => {
     switch (type) {
       case 'SUCCESS':
-        return { bg: '#EAF9E0', border: Colors.primary, icon: 'checkmark-circle', iconColor: Colors.primaryDark };
+        return { bg: Colors.mintLight, border: Colors.ink, icon: 'checkmark-circle', iconColor: Colors.mintDark };
       case 'ERROR':
-        return { bg: '#FFEBEB', border: Colors.red, icon: 'alert-circle', iconColor: Colors.redDark };
+        return { bg: Colors.redLight, border: Colors.redDark, icon: 'alert-circle', iconColor: Colors.redDark };
       case 'WARNING':
-        return { bg: '#FFF9E0', border: Colors.yellow, icon: 'warning', iconColor: Colors.yellowDark };
+        return { bg: Colors.butterLight, border: Colors.ink, icon: 'warning', iconColor: Colors.butterDark };
       case 'INFO':
       default:
-        return { bg: '#E9F6FD', border: Colors.blue, icon: 'information-circle', iconColor: Colors.blueDark };
+        return { bg: Colors.lavenderLight, border: Colors.ink, icon: 'information-circle', iconColor: Colors.lavenderDark };
     }
   };
 
@@ -96,7 +96,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           >
             <Ionicons
               name={getToastColors(currentToast.type).icon as any}
-              size={24}
+              size={22}
               color={getToastColors(currentToast.type).iconColor}
               style={styles.icon}
             />
@@ -129,7 +129,7 @@ const styles = StyleSheet.create({
     maxWidth: 440,
     paddingHorizontal: 16,
     paddingVertical: 12,
-    borderRadius: Radius.lg,
+    borderRadius: Radius.xl,
     borderWidth: 1.5,
     ...Shadows.medium,
   },
@@ -141,7 +141,7 @@ const styles = StyleSheet.create({
   },
   title: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   message: {
     ...Typography.caption,

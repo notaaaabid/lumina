@@ -1,112 +1,22 @@
 // ============================================================================
 // LUMINA AUTH SERVICE
-// Clerk + FastAPI Authentication and Role Management Architecture
+// Clerk-backed User Profile & Per-User Local Learning State Store
+// (Session tokens are persisted exclusively by Clerk's SecureStore tokenCache)
 // ============================================================================
 
 import { getItem, setItem, removeItem, StorageKeys } from '../../lib/storage';
-import { User, StudentProfile, TeacherProfile, UserRole, AccountStatus } from '../../types';
+import { request } from '../../lib/apiClient';
+import {
+  User,
+  StudentProfile,
+  TeacherProfile,
+  UserRole,
+  TeacherApplication,
+  StudentAssignment,
+  TeacherSession,
+} from '../../types';
 
-// Default mock initial student for instant demo / returning experience
-const DEFAULT_STUDENT_USER: User = {
-  id: 'usr_student_alex_01',
-  email: 'alex.learner@lumina.app',
-  name: 'Alex Rivera',
-  avatar: '🌱',
-  role: 'STUDENT',
-  accountStatus: 'ACTIVE',
-  createdAt: '2026-01-15T09:00:00Z',
-  lastLoginAt: new Date().toISOString(),
-};
-
-const DEFAULT_STUDENT_PROFILE: StudentProfile = {
-  userId: 'usr_student_alex_01',
-  learningLevel: 'INTERMEDIATE',
-  dailyGoalMinutes: 15,
-  streakCount: 5,
-  totalXP: 420,
-  completedActivitiesCount: 28,
-  favoriteSubjects: ['math', 'english'],
-  learningPreferences: {
-    visualAids: true,
-    audioAssistance: true,
-    handsOnPractice: true,
-    simplifiedInterface: false,
-    pacePreference: 'RELAXED',
-  },
-  accessibilitySettings: {
-    textSize: 'STANDARD',
-    textScaleMultiplier: 1.0,
-    simpleInterface: false,
-    reducedAnimation: false,
-    highContrast: false,
-    soundEffects: true,
-    audioInstructionsAutoplay: false,
-    hapticFeedback: true,
-  },
-  teacherApplicationStatus: 'NOT_APPLIED',
-  assignedTeacherIds: ['tch_sarah_jenkins'],
-};
-
-// Teacher account for testing / previewing teacher flow
-const DEFAULT_TEACHER_USER: User = {
-  id: 'usr_teacher_sarah_01',
-  email: 'sarah.jenkins@lumina.app',
-  name: 'Sarah Jenkins, M.Ed.',
-  avatar: '👩‍🏫',
-  role: 'TEACHER',
-  accountStatus: 'ACTIVE',
-  createdAt: '2025-08-20T10:00:00Z',
-  lastLoginAt: new Date().toISOString(),
-};
-
-const DEFAULT_TEACHER_PROFILE: TeacherProfile = {
-  userId: 'usr_teacher_sarah_01',
-  title: 'Special Education & Neurodiversity Specialist',
-  bio: 'Passionate educator with 9+ years experience supporting autistic learners with visual math, structured literacy, and calm, predictable routines.',
-  specialization: 'ASD Structured Learning & Visual Math',
-  experienceYears: 9,
-  teachingStyle: 'Gentle, visual, patient, step-by-step with zero pressure',
-  qualifications: ['M.Ed. Special Education', 'Certified ASD Learning Specialist', 'B.S. Cognitive Science'],
-  subjects: ['math', 'english', 'lifeskills'],
-  rating: 4.95,
-  totalReviews: 48,
-  hourlyRate: 45,
-  availability: [
-    {
-      dayOfWeek: 1,
-      dayName: 'Monday',
-      slots: [
-        { id: 'mon_1', startTime: '10:00 AM', endTime: '10:45 AM', isBooked: false },
-        { id: 'mon_2', startTime: '02:00 PM', endTime: '02:45 PM', isBooked: true },
-        { id: 'mon_3', startTime: '04:00 PM', endTime: '04:45 PM', isBooked: false },
-      ],
-    },
-    {
-      dayOfWeek: 3,
-      dayName: 'Wednesday',
-      slots: [
-        { id: 'wed_1', startTime: '09:30 AM', endTime: '10:15 AM', isBooked: false },
-        { id: 'wed_2', startTime: '01:00 PM', endTime: '01:45 PM', isBooked: false },
-        { id: 'wed_3', startTime: '03:30 PM', endTime: '04:15 PM', isBooked: true },
-      ],
-    },
-    {
-      dayOfWeek: 5,
-      dayName: 'Friday',
-      slots: [
-        { id: 'fri_1', startTime: '11:00 AM', endTime: '11:45 AM', isBooked: false },
-        { id: 'fri_2', startTime: '02:30 PM', endTime: '03:15 PM', isBooked: false },
-      ],
-    },
-  ],
-  sessionPreferences: {
-    videoEnabled: true,
-    preferredDurationMinutes: 45,
-    bufferMinutes: 15,
-    maxStudentsPerDay: 5,
-  },
-  isAcceptingStudents: true,
-};
+export const DEFAULT_STUDENT_TIMEZONE = 'Asia/Kolkata';
 
 export interface AuthSession {
   token: string;
@@ -115,27 +25,195 @@ export interface AuthSession {
   teacherProfile?: TeacherProfile;
 }
 
+export interface ClerkUserSnapshot {
+  id: string;
+  email: string;
+  name: string;
+  avatar?: string;
+  role: UserRole;
+  createdAt: string;
+  lastLoginAt: string;
+}
+
+export function resolveRoleFromPublicMetadata(publicMetadata: unknown): UserRole {
+  if (publicMetadata && typeof publicMetadata === 'object' && 'role' in publicMetadata) {
+    const rawRole = (publicMetadata as { role?: unknown }).role;
+    if (typeof rawRole === 'string') {
+      const normalized = rawRole.trim().toUpperCase();
+      if (normalized === 'ADMIN') return 'ADMIN';
+      if (normalized === 'TEACHER') return 'TEACHER';
+      if (normalized === 'STUDENT') return 'STUDENT';
+    }
+  }
+  return 'STUDENT';
+}
+
+function createInitialStudentProfile(userId: string): StudentProfile {
+  return {
+    userId,
+    learningLevel: 'BEGINNER',
+    unlockedLevels: ['BEGINNER'],
+    completedLevels: [],
+    learningJourneyCompleted: false,
+    subjectLevels: {
+      math: 'BEGINNER',
+      english: 'BEGINNER',
+      general: 'BEGINNER',
+      lifeskills: 'BEGINNER',
+    },
+    onboardingAssessmentCompleted: false,
+    dailyGoalMinutes: 15,
+    streakCount: 0,
+    lastActivityDate: undefined,
+    timezone: DEFAULT_STUDENT_TIMEZONE,
+    totalXP: 0,
+    completedActivitiesCount: 0,
+    awardedActivityIds: [],
+    favoriteSubjects: ['math'],
+    learningPreferences: {
+      visualAids: true,
+      audioAssistance: true,
+      handsOnPractice: true,
+      simplifiedInterface: false,
+      pacePreference: 'RELAXED',
+    },
+    accessibilitySettings: {
+      textSize: 'STANDARD',
+      textScaleMultiplier: 1.0,
+      simpleInterface: false,
+      reducedAnimation: false,
+      highContrast: false,
+      soundEnabled: true,
+      hapticsEnabled: true,
+      soundEffects: true,
+      audioInstructionsAutoplay: false,
+      hapticFeedback: true,
+    },
+    teacherApplicationStatus: 'NOT_APPLIED',
+    assignedTeacherIds: [],
+  };
+}
+
 class AuthService {
   private currentSession: AuthSession | null = null;
   private listeners: ((session: AuthSession | null) => void)[] = [];
 
-  // Initialize from storage or load default student
-  async initialize(): Promise<AuthSession | null> {
-    const saved = await getItem<AuthSession | null>(StorageKeys.AUTH_SESSION, null);
-    if (saved && saved.user) {
-      this.currentSession = saved;
-      return saved;
+  private async readSavedProfiles(): Promise<Record<string, Partial<User>>> {
+    const raw = await getItem<Record<string, Partial<User>> | null>(
+      StorageKeys.USER_PROFILE,
+      null
+    );
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  }
+
+  private async persistUserProfileRecord(user: User): Promise<void> {
+    const map = await this.readSavedProfiles();
+    const record: Partial<User> = {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      avatar: user.avatar,
+    };
+    await setItem(StorageKeys.USER_PROFILE, {
+      ...map,
+      [user.id]: record,
+    });
+  }
+
+  private async readSavedStudentProfiles(): Promise<Record<string, StudentProfile>> {
+    const raw = await getItem<Record<string, StudentProfile> | null>(
+      StorageKeys.STUDENT_PROFILE,
+      null
+    );
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  }
+
+  private async persistStudentProfileRecord(profile: StudentProfile): Promise<void> {
+    if (!profile.userId) return;
+    const map = await this.readSavedStudentProfiles();
+    await setItem(StorageKeys.STUDENT_PROFILE, {
+      ...map,
+      [profile.userId]: {
+        ...profile,
+        timezone: profile.timezone || DEFAULT_STUDENT_TIMEZONE,
+      },
+    });
+  }
+
+  private async readSavedTeacherProfiles(): Promise<Record<string, TeacherProfile>> {
+    const raw = await getItem<Record<string, TeacherProfile> | null>(
+      StorageKeys.TEACHER_PROFILE,
+      null
+    );
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  }
+
+  private async persistTeacherProfileRecord(profile: TeacherProfile): Promise<void> {
+    if (!profile.userId) return;
+    const map = await this.readSavedTeacherProfiles();
+    await setItem(StorageKeys.TEACHER_PROFILE, {
+      ...map,
+      [profile.userId]: profile,
+    });
+  }
+
+  async syncFromClerkUser(
+    snapshot: ClerkUserSnapshot | null,
+    token?: string | null
+  ): Promise<AuthSession | null> {
+    if (!snapshot || snapshot.role === 'ADMIN') {
+      this.clearAuthSessionOnly();
+      return null;
     }
 
-    // Default to Alex Rivera so reviewers can immediately explore the complete app
-    const initialSession: AuthSession = {
-      token: 'jwt_mock_alex_student_token',
-      user: DEFAULT_STUDENT_USER,
-      studentProfile: DEFAULT_STUDENT_PROFILE,
+    const [profiles, studentProfiles, teacherProfiles] = await Promise.all([
+      this.readSavedProfiles(),
+      this.readSavedStudentProfiles(),
+      this.readSavedTeacherProfiles(),
+    ]);
+
+    const storedUser = profiles[snapshot.id];
+    const defaultAvatar = snapshot.role === 'TEACHER' ? '👩‍🏫' : '🌱';
+
+    const user: User = {
+      id: snapshot.id,
+      email: snapshot.email,
+      name: snapshot.name || storedUser?.name || snapshot.email.split('@')[0] || 'Learner',
+      avatar: storedUser?.avatar || snapshot.avatar || defaultAvatar,
+      role: snapshot.role,
+      accountStatus: 'ACTIVE',
+      createdAt: snapshot.createdAt,
+      lastLoginAt: snapshot.lastLoginAt,
     };
-    await setItem(StorageKeys.AUTH_SESSION, initialSession);
-    this.currentSession = initialSession;
-    return initialSession;
+
+    let studentProfile: StudentProfile | undefined;
+    let teacherProfile: TeacherProfile | undefined;
+
+    if (snapshot.role === 'STUDENT') {
+      const existing = studentProfiles[snapshot.id];
+      const base = createInitialStudentProfile(snapshot.id);
+      studentProfile = {
+        ...base,
+        ...existing,
+        userId: snapshot.id,
+        timezone: existing?.timezone || DEFAULT_STUDENT_TIMEZONE,
+      };
+      await this.persistStudentProfileRecord(studentProfile);
+    } else if (snapshot.role === 'TEACHER') {
+      teacherProfile = teacherProfiles[snapshot.id];
+    }
+
+    const session: AuthSession = {
+      token: token || '',
+      user,
+      studentProfile,
+      teacherProfile,
+    };
+
+    this.currentSession = session;
+    await this.persistUserProfileRecord(user);
+    this.notifyListeners();
+    return session;
   }
 
   getCurrentSession(): AuthSession | null {
@@ -150,196 +228,167 @@ class AuthService {
     return this.currentSession?.user.role || 'STUDENT';
   }
 
-  // Login: never shows role selection. User role is resolved via backend check
-  async login(email: string, _password: string): Promise<AuthSession> {
-    // Artificial slight delay for realistic network feel
-    await new Promise((r) => setTimeout(r, 600));
-
-    const trimmed = email.trim().toLowerCase();
-
-    // Check if logging in as existing teacher
-    if (trimmed.includes('teacher') || trimmed.includes('sarah')) {
-      const session: AuthSession = {
-        token: 'jwt_mock_teacher_sarah_token',
-        user: DEFAULT_TEACHER_USER,
-        teacherProfile: DEFAULT_TEACHER_PROFILE,
-      };
-      await setItem(StorageKeys.AUTH_SESSION, session);
-      this.currentSession = session;
-      this.notifyListeners();
-      return session;
+  async updateUserProfile(updates: {
+    name?: string;
+    avatar?: string;
+  }): Promise<{ user: User | null; error?: string }> {
+    if (!this.currentSession) {
+      return { user: null, error: 'You must be signed in to update your profile.' };
     }
 
-    // Default to student
-    const session: AuthSession = {
-      token: 'jwt_mock_student_token_' + Date.now(),
-      user: {
-        id: 'usr_' + Date.now(),
-        email: trimmed,
-        name: trimmed.split('@')[0] || 'Alex',
-        avatar: '🌟',
-        role: 'STUDENT', // ALWAYS student on login/signup
-        accountStatus: 'ACTIVE',
-        createdAt: new Date().toISOString(),
-        lastLoginAt: new Date().toISOString(),
-      },
-      studentProfile: {
-        ...DEFAULT_STUDENT_PROFILE,
-        userId: 'usr_' + Date.now(),
-      },
+    const trimmedName =
+      updates.name !== undefined ? updates.name.trim() : this.currentSession.user.name;
+    if (!trimmedName) {
+      return { user: null, error: 'Name cannot be empty.' };
+    }
+
+    const nextAvatar =
+      updates.avatar !== undefined ? updates.avatar : this.currentSession.user.avatar;
+
+    const apiRes = await request<User>(
+      `/users/${encodeURIComponent(this.currentSession.user.id)}`,
+      {
+        method: 'PATCH',
+        body: { name: trimmedName, avatar: nextAvatar },
+        timeoutMs: 3500,
+      }
+    );
+
+    if (apiRes.error && apiRes.status !== 0) {
+      return { user: null, error: apiRes.error };
+    }
+
+    const updatedUser: User =
+      !apiRes.error && apiRes.data
+        ? { ...this.currentSession.user, ...apiRes.data, name: apiRes.data.name || trimmedName }
+        : { ...this.currentSession.user, name: trimmedName, avatar: nextAvatar };
+
+    const updatedSession: AuthSession = {
+      ...this.currentSession,
+      user: updatedUser,
     };
 
-    await setItem(StorageKeys.AUTH_SESSION, session);
-    this.currentSession = session;
+    this.currentSession = updatedSession;
+    await this.persistUserProfileRecord(updatedUser);
     this.notifyListeners();
-    return session;
-  }
 
-  // Signup: ALWAYS ROLE = STUDENT. Never allow teacher signup directly.
-  async signup(name: string, email: string, _password: string): Promise<AuthSession> {
-    await new Promise((r) => setTimeout(r, 700));
-
-    const newUserId = 'usr_' + Math.random().toString(36).substring(2, 9);
-    const session: AuthSession = {
-      token: 'jwt_mock_student_new_' + Date.now(),
-      user: {
-        id: newUserId,
-        email: email.trim().toLowerCase(),
-        name: name.trim(),
-        avatar: '🌱',
-        role: 'STUDENT', // Rule: newly registered user automatically receives ROLE = STUDENT
-        accountStatus: 'ACTIVE',
-        createdAt: new Date().toISOString(),
-        lastLoginAt: new Date().toISOString(),
-      },
-      studentProfile: {
-        userId: newUserId,
-        learningLevel: 'BEGINNER',
-        dailyGoalMinutes: 15,
-        streakCount: 1,
-        totalXP: 50,
-        completedActivitiesCount: 0,
-        favoriteSubjects: ['math'],
-        learningPreferences: {
-          visualAids: true,
-          audioAssistance: true,
-          handsOnPractice: true,
-          simplifiedInterface: false,
-          pacePreference: 'RELAXED',
-        },
-        accessibilitySettings: {
-          textSize: 'STANDARD',
-          textScaleMultiplier: 1.0,
-          simpleInterface: false,
-          reducedAnimation: false,
-          highContrast: false,
-          soundEffects: true,
-          audioInstructionsAutoplay: false,
-          hapticFeedback: true,
-        },
-        teacherApplicationStatus: 'NOT_APPLIED',
-        assignedTeacherIds: ['tch_sarah_jenkins'],
-      },
-    };
-
-    await setItem(StorageKeys.AUTH_SESSION, session);
-    this.currentSession = session;
-    this.notifyListeners();
-    return session;
-  }
-
-  async verifyEmailCode(_code: string): Promise<boolean> {
-    await new Promise((r) => setTimeout(r, 600));
-    return true;
-  }
-
-  async requestPasswordReset(_email: string): Promise<boolean> {
-    await new Promise((r) => setTimeout(r, 500));
-    return true;
-  }
-
-  async resetPassword(_password: string): Promise<boolean> {
-    await new Promise((r) => setTimeout(r, 500));
-    return true;
+    return { user: updatedUser };
   }
 
   async updateStudentProfile(updates: Partial<StudentProfile>): Promise<StudentProfile | null> {
     if (!this.currentSession || !this.currentSession.studentProfile) return null;
-    const updated = { ...this.currentSession.studentProfile, ...updates };
+    const updated: StudentProfile = {
+      ...this.currentSession.studentProfile,
+      ...updates,
+      timezone:
+        updates.timezone ||
+        this.currentSession.studentProfile.timezone ||
+        DEFAULT_STUDENT_TIMEZONE,
+    };
     this.currentSession = { ...this.currentSession, studentProfile: updated };
-    await setItem(StorageKeys.AUTH_SESSION, this.currentSession);
+    await this.persistStudentProfileRecord(updated);
     this.notifyListeners();
     return updated;
   }
 
   async updateTeacherProfile(updates: Partial<TeacherProfile>): Promise<TeacherProfile | null> {
     if (!this.currentSession || !this.currentSession.teacherProfile) return null;
-    const updated = { ...this.currentSession.teacherProfile, ...updates };
+    const updated: TeacherProfile = {
+      ...this.currentSession.teacherProfile,
+      ...updates,
+    };
     this.currentSession = { ...this.currentSession, teacherProfile: updated };
-    await setItem(StorageKeys.AUTH_SESSION, this.currentSession);
+    await this.persistTeacherProfileRecord(updated);
     this.notifyListeners();
     return updated;
   }
 
-  // Backend sync / Role change detection from Admin Web App review
   async refreshSessionFromBackend(): Promise<AuthSession | null> {
     if (!this.currentSession) return null;
-    const apps = await getItem<any[]>(StorageKeys.TEACHER_APPLICATIONS, []);
-    const userApp = apps.find((a) => a.applicantId === this.currentSession?.user.id);
 
-    if (userApp) {
-      let changed = false;
-      let newStudentProfile = this.currentSession.studentProfile;
-      let newUser = this.currentSession.user;
+    let changed = false;
+    let newStudentProfile = this.currentSession.studentProfile;
+    let newUser = this.currentSession.user;
 
-      if (userApp.status === 'APPROVED' && this.currentSession.user.role !== 'TEACHER') {
+    const userApiRes = await request<User>(
+      `/users/${encodeURIComponent(this.currentSession.user.id)}`,
+      {
+        method: 'GET',
+        timeoutMs: 2500,
+      }
+    );
+    if (!userApiRes.error && userApiRes.data) {
+      if (
+        userApiRes.data.name !== newUser.name ||
+        userApiRes.data.avatar !== newUser.avatar
+      ) {
         newUser = {
-          ...this.currentSession.user,
-          role: 'TEACHER',
+          ...newUser,
+          name: userApiRes.data.name || newUser.name,
+          avatar: userApiRes.data.avatar || newUser.avatar,
         };
+        await this.persistUserProfileRecord(newUser);
         changed = true;
-      }
-
-      if (newStudentProfile && (newStudentProfile.teacherApplicationStatus !== userApp.status || newStudentProfile.teacherApplicationReason !== userApp.rejectionReason)) {
-        newStudentProfile = {
-          ...newStudentProfile,
-          teacherApplicationStatus: userApp.status,
-          teacherApplicationReason: userApp.rejectionReason,
-        };
-        changed = true;
-      }
-
-      if (changed) {
-        const updatedSession: AuthSession = {
-          ...this.currentSession,
-          user: newUser,
-          studentProfile: newStudentProfile,
-        };
-        this.currentSession = updatedSession;
-        await setItem(StorageKeys.AUTH_SESSION, updatedSession);
-        this.notifyListeners();
-        return updatedSession;
       }
     }
+
+    const apps = await getItem<TeacherApplication[]>(StorageKeys.TEACHER_APPLICATIONS, []);
+    const userApp = apps.find((a) => a.applicantId === this.currentSession?.user.id);
+
+    if (
+      userApp &&
+      newStudentProfile &&
+      (newStudentProfile.teacherApplicationStatus !== userApp.status ||
+        newStudentProfile.teacherApplicationReason !== userApp.rejectionReason)
+    ) {
+      newStudentProfile = {
+        ...newStudentProfile,
+        teacherApplicationStatus: userApp.status,
+        teacherApplicationReason: userApp.rejectionReason,
+      };
+      changed = true;
+    }
+
+    if (changed) {
+      const updatedSession: AuthSession = {
+        ...this.currentSession,
+        user: newUser,
+        studentProfile: newStudentProfile,
+      };
+      this.currentSession = updatedSession;
+      if (newStudentProfile) {
+        await this.persistStudentProfileRecord(newStudentProfile);
+      }
+      this.notifyListeners();
+      return updatedSession;
+    }
+
     return this.currentSession;
   }
 
-  // Completes Teacher Onboarding after application approval
+  /**
+   * Completes teacher profile setup for an admin-provisioned Clerk user
+   * whose publicMetadata.role is already TEACHER.
+   */
   async completeTeacherOnboarding(profileData: Partial<TeacherProfile>): Promise<AuthSession | null> {
-    if (!this.currentSession) return null;
+    if (!this.currentSession || this.currentSession.user.role !== 'TEACHER') {
+      return null;
+    }
+
     const teacherProfile: TeacherProfile = {
       userId: this.currentSession.user.id,
       title: profileData.title || 'Special Education Specialist',
       bio: profileData.bio || 'Passionate educator supporting autistic and neurodivergent learners.',
       specialization: profileData.specialization || 'ASD Structured Learning & Visual Guidance',
       experienceYears: profileData.experienceYears || 5,
-      teachingStyle: profileData.teachingStyle || 'Gentle, visual, patient, step-by-step with zero pressure',
+      teachingStyle:
+        profileData.teachingStyle || 'Gentle, visual, patient, step-by-step with zero pressure',
       qualifications: profileData.qualifications || ['Certified Learning Specialist'],
       subjects: profileData.subjects || ['math', 'english'],
       rating: 5.0,
-      totalReviews: 1,
+      totalReviews: 0,
       hourlyRate: profileData.hourlyRate || 45,
-      availability: profileData.availability || DEFAULT_TEACHER_PROFILE.availability,
+      availability: profileData.availability || [],
       sessionPreferences: {
         videoEnabled: true,
         preferredDurationMinutes: 45,
@@ -352,8 +401,7 @@ class AuthService {
 
     const updatedUser: User = {
       ...this.currentSession.user,
-      role: 'TEACHER',
-      avatar: '👩‍🏫',
+      avatar: this.currentSession.user.avatar || '👩‍🏫',
     };
 
     const updatedSession: AuthSession = {
@@ -363,22 +411,89 @@ class AuthService {
     };
 
     this.currentSession = updatedSession;
-    await setItem(StorageKeys.AUTH_SESSION, updatedSession);
+    await this.persistTeacherProfileRecord(teacherProfile);
     this.notifyListeners();
     return updatedSession;
   }
 
-  async logout(): Promise<void> {
-    await removeItem(StorageKeys.AUTH_SESSION);
+  clearAuthSessionOnly(): void {
+    if (this.currentSession === null) return;
     this.currentSession = null;
     this.notifyListeners();
   }
 
-  async deleteAccount(): Promise<boolean> {
-    await removeItem(StorageKeys.AUTH_SESSION);
-    this.currentSession = null;
-    this.notifyListeners();
-    return true;
+  /**
+   * Removes all AsyncStorage data belonging specifically to the given Clerk userId.
+   * Preserves data belonging to any other user signed into the same device.
+   */
+  async clearUserLocalData(userId: string): Promise<void> {
+    if (!userId) {
+      this.clearAuthSessionOnly();
+      return;
+    }
+
+    const deleteKeyFromMap = async (storageKey: string): Promise<void> => {
+      const map = await getItem<Record<string, unknown> | null>(storageKey, null);
+      if (map && typeof map === 'object' && !Array.isArray(map) && userId in map) {
+        const nextMap = { ...map };
+        delete nextMap[userId];
+        await setItem(storageKey, nextMap);
+      }
+    };
+
+    await Promise.all([
+      deleteKeyFromMap(StorageKeys.USER_PROFILE),
+      deleteKeyFromMap(StorageKeys.STUDENT_PROFILE),
+      deleteKeyFromMap(StorageKeys.TEACHER_PROFILE),
+      deleteKeyFromMap(StorageKeys.COMPLETED_LESSONS),
+      deleteKeyFromMap(StorageKeys.UNLOCKED_LESSONS),
+      deleteKeyFromMap(StorageKeys.RECENT_LESSONS),
+      deleteKeyFromMap(StorageKeys.ONBOARDING_ASSESSMENT),
+      deleteKeyFromMap(StorageKeys.XP_TRANSACTIONS),
+      deleteKeyFromMap(StorageKeys.ACHIEVEMENTS),
+      deleteKeyFromMap(StorageKeys.LEARNING_SESSIONS),
+      deleteKeyFromMap(StorageKeys.NOTIFICATIONS),
+      deleteKeyFromMap(StorageKeys.CONVERSATIONS),
+    ]);
+
+    const a11yRaw = await getItem<{ byUser?: Record<string, unknown> } | null>(
+      StorageKeys.ACCESSIBILITY,
+      null
+    );
+    if (a11yRaw?.byUser && userId in a11yRaw.byUser) {
+      const nextByUser = { ...a11yRaw.byUser };
+      delete nextByUser[userId];
+      await setItem(StorageKeys.ACCESSIBILITY, { ...a11yRaw, byUser: nextByUser });
+    }
+
+    const [assignments, sessions, applications, checkpoint] = await Promise.all([
+      getItem<StudentAssignment[]>(StorageKeys.ASSIGNMENTS, []),
+      getItem<TeacherSession[]>(StorageKeys.BOOKED_SESSIONS, []),
+      getItem<TeacherApplication[]>(StorageKeys.TEACHER_APPLICATIONS, []),
+      getItem<{ userId?: string } | null>(StorageKeys.ACTIVE_LEARNING_CHECKPOINT, null),
+    ]);
+
+    await Promise.all([
+      setItem(
+        StorageKeys.ASSIGNMENTS,
+        Array.isArray(assignments) ? assignments.filter((a) => a.studentId !== userId) : []
+      ),
+      setItem(
+        StorageKeys.BOOKED_SESSIONS,
+        Array.isArray(sessions)
+          ? sessions.filter((s) => s.studentId !== userId && s.teacherId !== userId)
+          : []
+      ),
+      setItem(
+        StorageKeys.TEACHER_APPLICATIONS,
+        Array.isArray(applications) ? applications.filter((a) => a.applicantId !== userId) : []
+      ),
+      checkpoint?.userId === userId
+        ? removeItem(StorageKeys.ACTIVE_LEARNING_CHECKPOINT)
+        : Promise.resolve(true),
+    ]);
+
+    this.clearAuthSessionOnly();
   }
 
   subscribe(listener: (session: AuthSession | null) => void): () => void {

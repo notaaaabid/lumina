@@ -1,10 +1,10 @@
 import React from 'react';
-import { View, Text, StyleSheet, Image } from 'react-native';
+import { View, Text, StyleSheet, Image, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { Colors, Radius, Typography, Shadows, Spacing } from '../../constants/theme';
-import { PrimaryButton } from '../../components/common/PrimaryButton';
-import { SecondaryButton } from '../../components/common/SecondaryButton';
+import { Ionicons } from '@expo/vector-icons';
+import { Colors, Radius, Typography, Shadows } from '../../constants/theme';
+import { HighlightText } from '../../components/common/HighlightText';
 import { useAccessibility } from '../../context/AccessibilityContext';
 
 export default function WelcomeScreen() {
@@ -12,8 +12,36 @@ export default function WelcomeScreen() {
 
   return (
     <SafeAreaView style={styles.container}>
-      <View style={styles.contentWrap}>
-        {/* Lumina Brand Logo & Mascot illustration badge */}
+      {/* Top Bar */}
+      <View style={styles.topBar}>
+        <View style={styles.dotsRow}>
+          <View style={styles.dotActive} />
+          <View style={styles.dotInactive} />
+          <View style={styles.dotInactive} />
+        </View>
+
+        <Pressable
+          onPress={() => router.push('/(auth)/login')}
+          accessibilityRole="button"
+          accessibilityLabel="Sign in"
+          style={styles.skipPill}
+        >
+          <Text style={styles.skipText}>Sign in</Text>
+        </Pressable>
+      </View>
+
+      {/* Pastel Showcase Card (inspired by reference screen 1) */}
+      <View style={styles.heroShowcase}>
+        <View style={styles.decorCircleTop} />
+        <View style={styles.decorCircleBottom} />
+
+        {/* Top floating badge */}
+        <View style={[styles.floatingPill, styles.topBadge]}>
+          <Ionicons name="sparkles" size={13} color={Colors.ink} style={{ marginRight: 5 }} />
+          <Text style={styles.floatingPillText}>Sensory-friendly</Text>
+        </View>
+
+        {/* Lumina Brand Logo */}
         <View style={styles.logoCard}>
           <Image
             source={require('../../../assets/images/luminatrans.png')}
@@ -22,46 +50,66 @@ export default function WelcomeScreen() {
           />
         </View>
 
-        <Text
-          style={[
-            styles.headline,
-            { fontSize: Typography.display.fontSize * settings.textScaleMultiplier },
-          ]}
-        >
-          Learning made personal.
-        </Text>
-
-        <Text style={styles.description}>
-          Learn at your own pace with personalized activities, AI-powered support, and helpful teachers.
-        </Text>
-
-        {/* Feature Pills */}
-        <View style={styles.featureRow}>
-          <View style={styles.pill}>
-            <Text style={styles.pillText}>🌿 Sensory-Friendly</Text>
+        {/* Bottom floating badges */}
+        <View style={styles.bottomBadgesRow}>
+          <View style={[styles.floatingPill, { backgroundColor: Colors.butter }]}>
+            <Ionicons name="star" size={13} color={Colors.ink} style={{ marginRight: 5 }} />
+            <Text style={styles.floatingPillText}>Self-paced</Text>
           </View>
-          <View style={styles.pill}>
-            <Text style={styles.pillText}>✨ AI Companion</Text>
-          </View>
-          <View style={styles.pill}>
-            <Text style={styles.pillText}>👩‍🏫 Real Teachers</Text>
+
+          <View style={[styles.floatingPill, { backgroundColor: Colors.mint }]}>
+            <Ionicons name="people" size={13} color={Colors.ink} style={{ marginRight: 5 }} />
+            <Text style={styles.floatingPillText}>Real teachers</Text>
           </View>
         </View>
       </View>
 
-      {/* Action Buttons */}
-      <View style={styles.buttonContainer}>
-        <PrimaryButton
-          title="GET STARTED"
-          onPress={() => router.push('/(auth)/onboarding')}
-          size="large"
+      {/* Lower Copy & Primary Pill CTA */}
+      <View style={styles.bottomSection}>
+        <HighlightText
+          prefix="Welcome to "
+          highlight="Lumina"
+          highlightColor={Colors.butter}
+          fontSize={32}
+          align="center"
           style={{ marginBottom: 12 }}
         />
-        <SecondaryButton
-          title="I ALREADY HAVE AN ACCOUNT"
-          onPress={() => router.push('/(auth)/login')}
-          size="large"
-        />
+
+        <Text
+          style={[
+            styles.description,
+            { fontSize: Math.round(15 * settings.textScaleMultiplier) },
+          ]}
+        >
+          Learn at your own pace with bite-sized visual lessons, AI support, and patient teachers.
+        </Text>
+
+        {/* Action Row matching reference CTA */}
+        <Pressable
+          onPress={() => router.push('/(auth)/onboarding')}
+          accessibilityRole="button"
+          accessibilityLabel="Get Started"
+          style={({ pressed }) => [
+            styles.primaryPillBtn,
+            { opacity: pressed ? 0.9 : 1 },
+          ]}
+        >
+          <Text style={styles.primaryPillText}>Get Started</Text>
+          <View style={styles.arrowCircle}>
+            <Ionicons name="arrow-forward" size={18} color={Colors.ink} />
+          </View>
+        </Pressable>
+
+        <View style={styles.signInRow}>
+          <Text style={styles.signInPrompt}>Already have an account? </Text>
+          <Pressable
+            onPress={() => router.push('/(auth)/login')}
+            accessibilityRole="button"
+            accessibilityLabel="Sign in to existing account"
+          >
+            <Text style={styles.signInLink}>Sign in</Text>
+          </Pressable>
+        </View>
       </View>
     </SafeAreaView>
   );
@@ -72,60 +120,165 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#FFFFFF',
     justifyContent: 'space-between',
-    paddingHorizontal: 24,
-    paddingVertical: 20,
+    paddingHorizontal: 20,
+    paddingVertical: 14,
   },
-  contentWrap: {
-    flex: 1,
+  topBar: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 6,
+  },
+  dotsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  dotActive: {
+    width: 22,
+    height: 6,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.ink,
+  },
+  dotInactive: {
+    width: 6,
+    height: 6,
+    borderRadius: Radius.full,
+    backgroundColor: '#DDD9EC',
+  },
+  skipPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: Radius.full,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: Colors.border,
+  },
+  skipText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.ink,
+  },
+  heroShowcase: {
+    flex: 1,
+    maxHeight: 370,
+    marginVertical: 14,
+    backgroundColor: Colors.lavender,
+    borderRadius: 30,
+    padding: 20,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    position: 'relative',
+    overflow: 'hidden',
+    ...Shadows.card,
+  },
+  decorCircleTop: {
+    position: 'absolute',
+    top: -40,
+    right: -30,
+    width: 150,
+    height: 150,
+    borderRadius: Radius.full,
+    backgroundColor: 'rgba(255,255,255,0.28)',
+  },
+  decorCircleBottom: {
+    position: 'absolute',
+    bottom: -50,
+    left: -40,
+    width: 180,
+    height: 180,
+    borderRadius: Radius.full,
+    backgroundColor: 'rgba(255,255,255,0.22)',
+  },
+  topBadge: {
+    alignSelf: 'flex-end',
+    backgroundColor: '#FFFFFF',
   },
   logoCard: {
-    width: 200,
+    width: 196,
     height: 120,
+    backgroundColor: 'rgba(255,255,255,0.88)',
+    borderRadius: Radius.xl,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 28,
+    padding: 16,
   },
   logoImage: {
     width: '100%',
     height: '100%',
   },
-  headline: {
-    ...Typography.display,
-    color: Colors.textPrimary,
-    textAlign: 'center',
-    marginBottom: 14,
-  },
-  description: {
-    ...Typography.bodyLarge,
-    color: Colors.textSecondary,
-    textAlign: 'center',
-    lineHeight: 26,
-    maxWidth: 320,
-    marginBottom: 28,
-  },
-  featureRow: {
+  bottomBadgesRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
+    width: '100%',
     gap: 8,
   },
-  pill: {
-    backgroundColor: '#F0F9ED',
-    borderWidth: 1.5,
-    borderColor: '#D3F1C4',
+  floatingPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
     paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingVertical: 7,
     borderRadius: Radius.full,
+    borderWidth: 1.5,
+    borderColor: Colors.ink,
   },
-  pillText: {
-    ...Typography.small,
-    color: Colors.primaryDark,
-    fontWeight: '700',
+  floatingPillText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: Colors.ink,
   },
-  buttonContainer: {
+  bottomSection: {
+    alignItems: 'center',
+    paddingBottom: 8,
+  },
+  description: {
+    ...Typography.body,
+    color: Colors.textSecondary,
+    textAlign: 'center',
+    lineHeight: 22,
+    maxWidth: 320,
+    marginBottom: 22,
+  },
+  primaryPillBtn: {
     width: '100%',
-    paddingBottom: 10,
+    height: 58,
+    backgroundColor: Colors.ink,
+    borderRadius: Radius.full,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingLeft: 24,
+    paddingRight: 8,
+    marginBottom: 14,
+    ...Shadows.medium,
+  },
+  primaryPillText: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  arrowCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.lavender,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  signInRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 6,
+  },
+  signInPrompt: {
+    ...Typography.caption,
+    color: Colors.textSecondary,
+  },
+  signInLink: {
+    ...Typography.caption,
+    color: Colors.ink,
+    fontWeight: '800',
   },
 });

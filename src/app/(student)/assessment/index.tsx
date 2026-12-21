@@ -18,11 +18,25 @@ import { ConfirmationModal } from '../../../components/common/ConfirmationModal'
 import { useAccessibility } from '../../../context/AccessibilityContext';
 import { useAuth } from '../../../context/AuthContext';
 import { useToast } from '../../../context/ToastContext';
+import { useActiveLearningTracker } from '../../../hooks/useActiveLearningTracker';
+import { sessionTimeService } from '../../../services/learning/sessionTimeService';
+import { feedbackService } from '../../../services/feedback/feedbackService';
 import {
   assessmentService,
   INITIAL_ASSESSMENT_QUESTIONS,
 } from '../../../services/assessments/assessmentService';
-import { AssessmentQuestion, AssessmentResult } from '../../../types';
+import { learningService } from '../../../services/learning/learningService';
+import { AssessmentQuestion, AssessmentResult, SubjectId } from '../../../types';
+
+const SUBJECT_NAMES: Record<SubjectId, string> = {
+  math: 'Mathematics',
+  english: 'English',
+  general: 'General Knowledge',
+  lifeskills: 'Life Skills',
+};
+
+const formatLevelLabel = (lvl?: string) =>
+  lvl ? lvl.charAt(0) + lvl.slice(1).toLowerCase() : 'Beginner';
 
 export default function AssessmentScreen() {
   const [questions, setQuestions] = useState<AssessmentQuestion[]>(INITIAL_ASSESSMENT_QUESTIONS);
@@ -33,36 +47,61 @@ export default function AssessmentScreen() {
   const [showExitModal, setShowExitModal] = useState(false);
 
   const { settings } = useAccessibility();
-  const { updateStudentProfile } = useAuth();
+  const { user, studentProfile } = useAuth();
   const { showSuccess } = useToast();
+
+  const { recordInteraction } = useActiveLearningTracker({
+    enabled:
+      !results &&
+      !isProcessing &&
+      !showExitModal &&
+      !studentProfile?.onboardingAssessmentCompleted,
+    userId: user?.id,
+    activityType: 'ASSESSMENT',
+    referenceId: 'onboarding_assessment',
+    timezone: studentProfile?.timezone,
+  });
 
   useEffect(() => {
     assessmentService.getQuestions().then(setQuestions);
-  }, []);
+    if (studentProfile?.onboardingAssessmentCompleted) {
+      if (studentProfile.onboardingAssessmentResult) {
+        setResults(studentProfile.onboardingAssessmentResult);
+      } else {
+        assessmentService.getSavedOnboardingAssessment(user?.id).then((saved) => {
+          if (saved?.result) setResults(saved.result);
+        });
+      }
+    }
+  }, [user?.id, studentProfile?.onboardingAssessmentCompleted, studentProfile?.onboardingAssessmentResult]);
 
   const currentQ = questions[currentIdx];
   const progressPercent = Math.round((currentIdx / questions.length) * 100);
   const selectedOpt = answers[currentQ?.id];
 
   const handleSelectOption = (optId: string) => {
+    recordInteraction();
     setAnswers((prev) => ({ ...prev, [currentQ.id]: optId }));
   };
 
   const handleNext = async () => {
+    recordInteraction();
     if (currentIdx < questions.length - 1) {
       setCurrentIdx((prev) => prev + 1);
     } else {
-      // Complete!
+      // Complete onboarding assessment once and persist subject levels + centralized XP rewards
       setIsProcessing(true);
-      const res = await assessmentService.calculateResults(answers);
-      await updateStudentProfile({ learningLevel: res.recommendedLevel });
+      await sessionTimeService.endActiveSession();
+      const res = await assessmentService.submitOnboardingAssessment(user?.id, answers);
       setIsProcessing(false);
       setResults(res);
-      showSuccess('Diagnostic Complete! ⭐', `Calibrated learning level: ${res.recommendedLevel}`);
+      void feedbackService.trigger('ASSESSMENT_COMPLETED');
+      showSuccess('Onboarding Assessment Complete! ⭐', 'Your learning level is ready.');
     }
   };
 
   const handlePrevious = () => {
+    recordInteraction();
     if (currentIdx > 0) {
       setCurrentIdx((prev) => prev - 1);
     }
@@ -89,7 +128,10 @@ export default function AssessmentScreen() {
           </Text>
 
           <Text style={styles.resultsSubtitle}>
-            Calibrated level: <Text style={{ fontWeight: '800', color: Colors.primaryDark }}>{results.recommendedLevel}</Text>
+            Assigned Learning Level:{' '}
+            <Text style={{ fontWeight: '800', color: Colors.primaryDark }}>
+              {formatLevelLabel(results.recommendedLevel)}
+            </Text>
           </Text>
 
           {/* Educational notice (Not a medical diagnosis) */}
@@ -152,7 +194,7 @@ export default function AssessmentScreen() {
   // QUESTION FLOW
   // --------------------------------------------------------------------------
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} onTouchStart={recordInteraction}>
       {/* Top Header */}
       <View style={styles.topHeader}>
         <Pressable
@@ -163,20 +205,13 @@ export default function AssessmentScreen() {
           <Ionicons name="close" size={24} color={Colors.textPrimary} />
         </Pressable>
 
-        <View style={{ flex: 1, marginHorizontal: 12 }}>
-          <Text style={styles.qCountText}>
-            Question {currentIdx + 1} of {questions.length}
-          </Text>
-          <ProgressBar progressPercent={progressPercent} color={Colors.primary} height={8} />
-        </View>
-
-        <Pressable
-          onPress={handleNext}
-          style={styles.skipBtn}
-          accessibilityLabel="Skip question"
-        >
-          <Text style={styles.skipText}>Skip</Text>
-        </Pressable>
+          <View style={{ flex: 1, marginLeft: 12 }}>
+            <Text style={styles.qCountText}>
+              Question {currentIdx + 1} of {questions.length} •{' '}
+              {currentQ ? SUBJECT_NAMES[currentQ.subjectId] : ''}
+            </Text>
+            <ProgressBar progressPercent={progressPercent} color={Colors.ink} height={8} showThumb />
+          </View>
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
@@ -210,13 +245,13 @@ export default function AssessmentScreen() {
                 <Ionicons
                   name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
                   size={24}
-                  color={isSelected ? Colors.primaryDark : Colors.textMuted}
+                  color={isSelected ? Colors.ink : Colors.textMuted}
                   style={{ marginRight: 12 }}
                 />
                 <Text
                   style={[
                     styles.optionText,
-                    isSelected && { color: Colors.primaryDark, fontWeight: '700' },
+                    isSelected && { color: Colors.ink, fontWeight: '800' },
                   ]}
                 >
                   {opt.text}
@@ -254,10 +289,12 @@ export default function AssessmentScreen() {
         message="You can finish your diagnostic check at any time from your profile."
         confirmLabel="Exit Assessment"
         cancelLabel="Continue Check"
-        confirmVariant="neutral"
+        confirmVariant="red"
+        confirmStyle={{ backgroundColor: '#DC2626', borderColor: '#B91C1C' }}
         icon="pause-circle-outline"
-        iconColor={Colors.textSecondary}
-        onConfirm={() => {
+        iconColor="#DC2626"
+        onConfirm={async () => {
+          await sessionTimeService.endActiveSession();
           setShowExitModal(false);
           router.replace('/(student)/home');
         }}
@@ -270,24 +307,25 @@ export default function AssessmentScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: Colors.background,
     justifyContent: 'space-between',
   },
   topHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.divider,
+    paddingVertical: 12,
   },
   closeBtn: {
-    width: 40,
-    height: 40,
+    width: 42,
+    height: 42,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: Radius.full,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: Colors.border,
+    ...Shadows.subtle,
   },
   qCountText: {
     ...Typography.small,
@@ -296,11 +334,16 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   skipBtn: {
-    padding: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: Radius.full,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: Colors.border,
   },
   skipText: {
     ...Typography.caption,
-    color: Colors.textMuted,
+    color: Colors.ink,
     fontWeight: '700',
   },
   scrollContent: {
@@ -308,7 +351,7 @@ const styles = StyleSheet.create({
   },
   questionText: {
     ...Typography.heading,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginVertical: 16,
     lineHeight: 30,
   },
@@ -319,27 +362,26 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     padding: 16,
-    borderRadius: Radius.lg,
-    borderWidth: 2,
-    borderColor: '#E5E5E5',
+    borderRadius: Radius.xl,
+    borderWidth: 1.5,
+    borderColor: Colors.border,
     backgroundColor: '#FFFFFF',
-    ...Shadows.subtle,
+    ...Shadows.card,
   },
   optionCardSelected: {
-    borderColor: Colors.primary,
-    backgroundColor: '#F0F9ED',
+    borderColor: Colors.ink,
+    borderWidth: 2,
+    backgroundColor: Colors.lavenderSoft,
   },
   optionText: {
     ...Typography.bodyLarge,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     flex: 1,
   },
   bottomNav: {
     flexDirection: 'row',
     padding: 16,
-    borderTopWidth: 1,
-    borderTopColor: Colors.divider,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: Colors.background,
   },
   centerBox: {
     flex: 1,
@@ -349,7 +391,7 @@ const styles = StyleSheet.create({
   },
   processingTitle: {
     ...Typography.title,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginTop: 16,
     marginBottom: 8,
   },
@@ -363,19 +405,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   resultHeaderBadge: {
-    width: 90,
-    height: 90,
-    borderRadius: Radius.full,
-    backgroundColor: '#F0F9ED',
+    width: 88,
+    height: 88,
+    borderRadius: Radius.xxl,
+    backgroundColor: Colors.mint,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 16,
-    borderWidth: 2,
-    borderColor: Colors.primary,
+    borderWidth: 1.5,
+    borderColor: Colors.ink,
   },
   resultsTitle: {
     ...Typography.display,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     textAlign: 'center',
   },
   resultsSubtitle: {
@@ -387,15 +429,15 @@ const styles = StyleSheet.create({
   medicalNoticeBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.tealLight,
-    padding: 10,
-    borderRadius: Radius.md,
+    backgroundColor: Colors.lavenderLight,
+    padding: 12,
+    borderRadius: Radius.xl,
     marginBottom: 16,
     width: '100%',
   },
   medicalNoticeText: {
     ...Typography.small,
-    color: Colors.tealDark,
+    color: Colors.lavenderDark,
     flex: 1,
   },
   card: {
@@ -403,14 +445,14 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: Radius.xl,
     padding: 18,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 14,
-    ...Shadows.subtle,
+    ...Shadows.card,
   },
   cardTitle: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 10,
   },
   bulletRow: {
@@ -425,8 +467,8 @@ const styles = StyleSheet.create({
   },
   planTitle: {
     ...Typography.bodyLarge,
-    fontWeight: '700',
-    color: Colors.blueDark,
+    fontWeight: '800',
+    color: Colors.lavenderDark,
     marginBottom: 4,
   },
   planDesc: {

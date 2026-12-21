@@ -18,20 +18,18 @@ export const StreakCard: React.FC<StreakCardProps> = ({ streakDays, style }) => 
       accessibilityLabel={`${streakDays} Day Peaceful Streak`}
     >
       <View style={styles.flameCircle}>
-        <Ionicons name="flame" size={24} color="#FF7A00" />
+        <Ionicons name="flame" size={22} color={Colors.butterDark} />
       </View>
       <View style={styles.textColumn}>
-        <View style={styles.numberRow}>
-          <Text
-            style={[
-              styles.streakNumber,
-              { fontSize: 20 * settings.textScaleMultiplier },
-            ]}
-          >
-            {streakDays} Day Streak!
-          </Text>
-        </View>
-        <Text style={styles.subtitle}>Calm, steady learning rhythm 🌱</Text>
+        <Text
+          style={[
+            styles.streakNumber,
+            { fontSize: Math.round(18 * settings.textScaleMultiplier) },
+          ]}
+        >
+          {streakDays} Day Streak!
+        </Text>
+        <Text style={styles.subtitle}>Calm, steady rhythm 🌱</Text>
       </View>
     </View>
   );
@@ -41,19 +39,19 @@ const styles = StyleSheet.create({
   card: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFF4E8',
-    borderColor: '#FFD7B0',
-    borderWidth: 1.5,
-    borderRadius: Radius.lg,
+    backgroundColor: Colors.butterLight,
+    borderColor: Colors.butter,
+    borderWidth: 1,
+    borderRadius: Radius.xl,
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingVertical: 12,
     ...Shadows.subtle,
   },
   flameCircle: {
-    width: 42,
-    height: 42,
+    width: 40,
+    height: 40,
     borderRadius: Radius.full,
-    backgroundColor: '#FFE3C7',
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
@@ -61,18 +59,14 @@ const styles = StyleSheet.create({
   textColumn: {
     flex: 1,
   },
-  numberRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
   streakNumber: {
     ...Typography.subtitle,
     fontWeight: '800',
-    color: '#B54708',
+    color: Colors.ink,
   },
   subtitle: {
     ...Typography.caption,
-    color: '#8A4B1A',
+    color: Colors.butterDark,
     marginTop: 1,
   },
 });

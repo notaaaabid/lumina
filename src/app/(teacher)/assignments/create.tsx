@@ -141,7 +141,7 @@ export default function CreateAssignmentScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
   },
   scrollContent: {
     padding: 16,
@@ -149,9 +149,9 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: Radius.xxl,
     padding: 20,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     ...Shadows.card,
   },
@@ -171,18 +171,18 @@ const styles = StyleSheet.create({
   choiceChip: {
     paddingHorizontal: 14,
     paddingVertical: 10,
-    borderRadius: Radius.lg,
-    backgroundColor: '#F3F4F6',
-    borderWidth: 1.5,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.surfaceMuted,
+    borderWidth: 1,
     borderColor: Colors.border,
   },
   choiceChipActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primaryDark,
+    backgroundColor: Colors.ink,
+    borderColor: Colors.ink,
   },
   choiceText: {
     ...Typography.caption,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     fontWeight: '600',
   },
   choiceTextActive: {

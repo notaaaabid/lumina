@@ -89,7 +89,7 @@ export default function TeacherStudentsScreen() {
       >
         {/* Authorization Security Banner */}
         <View style={styles.securityBanner}>
-          <Ionicons name="shield-checkmark" size={20} color={Colors.tealDark} style={{ marginRight: 10 }} />
+          <Ionicons name="shield-checkmark" size={20} color={Colors.mintDark} style={{ marginRight: 10 }} />
           <View style={{ flex: 1 }}>
             <Text style={styles.securityTitle}>Enforced Authorization</Text>
             <Text style={styles.securityDesc}>
@@ -146,26 +146,26 @@ export default function TeacherStudentsScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
   },
   scrollContent: {
     padding: 16,
-    paddingBottom: 40,
+    paddingBottom: 32,
   },
   securityBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.tealLight,
+    backgroundColor: Colors.mintLight,
     padding: 12,
-    borderRadius: Radius.lg,
-    borderWidth: 1.5,
-    borderColor: '#BFEFEB',
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    borderColor: Colors.mint,
     marginBottom: 14,
   },
   securityTitle: {
     ...Typography.caption,
     fontWeight: '800',
-    color: Colors.tealDark,
+    color: Colors.mintDark,
   },
   securityDesc: {
     ...Typography.small,

@@ -50,7 +50,7 @@ export default function TeacherFeedbackScreen() {
           </Text>
 
           <View style={styles.privateBox}>
-            <Ionicons name="lock-closed" size={13} color={Colors.tealDark} style={{ marginRight: 6 }} />
+            <Ionicons name="lock-closed" size={13} color={Colors.lavenderDark} style={{ marginRight: 6 }} />
             <Text style={styles.privateLabel}>PRIVATE TEACHER NOTE:</Text>
           </View>
           <Text style={styles.privateText}>
@@ -65,24 +65,24 @@ export default function TeacherFeedbackScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
   },
   scrollContent: {
     padding: 16,
-    paddingBottom: 40,
+    paddingBottom: 32,
   },
   topCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: Radius.xxl,
     padding: 20,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 20,
     ...Shadows.card,
   },
   topTitle: {
     ...Typography.title,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   topDesc: {
     ...Typography.body,
@@ -92,17 +92,17 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     ...Typography.title,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 12,
   },
   recordCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: Radius.xxl,
     padding: 18,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 14,
-    ...Shadows.subtle,
+    ...Shadows.card,
   },
   recordHeader: {
     flexDirection: 'row',
@@ -112,7 +112,7 @@ const styles = StyleSheet.create({
   },
   studentName: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   topicText: {
     ...Typography.caption,
@@ -120,15 +120,15 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   levelPill: {
-    backgroundColor: '#E5F9D3',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: Radius.sm,
+    backgroundColor: Colors.mintLight,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: Radius.full,
   },
   levelText: {
     ...Typography.small,
     fontWeight: '800',
-    color: Colors.primaryDark,
+    color: Colors.mintDark,
     fontSize: 10,
   },
   notesLabel: {
@@ -139,7 +139,7 @@ const styles = StyleSheet.create({
   },
   notesText: {
     ...Typography.body,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     lineHeight: 20,
     marginBottom: 12,
   },
@@ -150,7 +150,7 @@ const styles = StyleSheet.create({
   },
   privateLabel: {
     ...Typography.small,
-    color: Colors.tealDark,
+    color: Colors.lavenderDark,
     fontSize: 9,
     fontWeight: '800',
   },

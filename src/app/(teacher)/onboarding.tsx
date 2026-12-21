@@ -146,7 +146,7 @@ export default function TeacherOnboardingScreen() {
             <Text
               style={[
                 styles.stepLabel,
-                step === s && { color: Colors.primaryDark, fontWeight: '800' },
+                step === s && { color: Colors.ink, fontWeight: '800' },
               ]}
             >
               {s === 1 ? 'Profile' : s === 2 ? 'Teaching' : 'Schedule'}
@@ -311,7 +311,7 @@ export default function TeacherOnboardingScreen() {
                 onPress={() => setSessionDuration(30)}
                 style={[styles.durationCard, sessionDuration === 30 && styles.durationCardActive]}
               >
-                <Text style={[styles.durationTitle, sessionDuration === 30 && { color: Colors.primaryDark }]}>
+                <Text style={[styles.durationTitle, sessionDuration === 30 && { color: Colors.ink }]}>
                   30 Minutes
                 </Text>
                 <Text style={styles.durationSub}>Optimal for younger or sensory-sensitive learners</Text>
@@ -321,7 +321,7 @@ export default function TeacherOnboardingScreen() {
                 onPress={() => setSessionDuration(45)}
                 style={[styles.durationCard, sessionDuration === 45 && styles.durationCardActive]}
               >
-                <Text style={[styles.durationTitle, sessionDuration === 45 && { color: Colors.primaryDark }]}>
+                <Text style={[styles.durationTitle, sessionDuration === 45 && { color: Colors.ink }]}>
                   45 Minutes
                 </Text>
                 <Text style={styles.durationSub}>Standard focused consultation with step-by-step breaks</Text>
@@ -329,7 +329,7 @@ export default function TeacherOnboardingScreen() {
             </View>
 
             <View style={styles.sensoryBox}>
-              <Ionicons name="sparkles" size={20} color={Colors.tealDark} style={{ marginRight: 10 }} />
+              <Ionicons name="sparkles" size={20} color={Colors.lavenderDark} style={{ marginRight: 10 }} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.sensoryTitle}>Sensory Buffer Protection</Text>
                 <Text style={styles.sensoryDesc}>
@@ -370,7 +370,7 @@ export default function TeacherOnboardingScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
   },
   scrollContent: {
     padding: 16,
@@ -391,16 +391,16 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: Radius.full,
-    backgroundColor: '#E5E7EB',
+    backgroundColor: Colors.surfaceMuted,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 4,
   },
   stepCircleActive: {
-    backgroundColor: Colors.primary,
+    backgroundColor: Colors.ink,
   },
   stepCircleDone: {
-    backgroundColor: Colors.primaryDark,
+    backgroundColor: Colors.mintDark,
   },
   stepNum: {
     ...Typography.small,
@@ -415,25 +415,25 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: Radius.xxl,
     padding: 20,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     ...Shadows.card,
   },
   welcomeBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F0F9ED',
+    backgroundColor: Colors.lavenderLight,
     padding: 14,
-    borderRadius: Radius.lg,
-    borderWidth: 1.5,
-    borderColor: '#C8E6C9',
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    borderColor: Colors.lavender,
     marginBottom: 16,
   },
   welcomeTitle: {
     ...Typography.subtitle,
-    color: Colors.primaryDark,
+    color: Colors.ink,
   },
   welcomeSub: {
     ...Typography.caption,
@@ -444,7 +444,7 @@ const styles = StyleSheet.create({
   sectionLabel: {
     ...Typography.caption,
     fontWeight: '800',
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 10,
     marginTop: 6,
   },
@@ -454,20 +454,20 @@ const styles = StyleSheet.create({
   subPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F3F4F6',
+    backgroundColor: Colors.surfaceMuted,
     paddingHorizontal: 14,
     paddingVertical: 10,
-    borderRadius: Radius.lg,
-    borderWidth: 1.5,
+    borderRadius: Radius.full,
+    borderWidth: 1,
     borderColor: Colors.border,
   },
   subPillActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primaryDark,
+    backgroundColor: Colors.ink,
+    borderColor: Colors.ink,
   },
   subPillText: {
     ...Typography.body,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   daysRow: {
     flexDirection: 'row',
@@ -477,19 +477,19 @@ const styles = StyleSheet.create({
   dayChip: {
     paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: Radius.md,
-    backgroundColor: '#F3F4F6',
-    borderWidth: 1.5,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.surfaceMuted,
+    borderWidth: 1,
     borderColor: Colors.border,
   },
   dayChipActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primaryDark,
+    backgroundColor: Colors.ink,
+    borderColor: Colors.ink,
   },
   dayChipText: {
     ...Typography.small,
     fontWeight: '700',
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   durationRow: {
     flexDirection: 'row',
@@ -498,18 +498,19 @@ const styles = StyleSheet.create({
   durationCard: {
     flex: 1,
     padding: 14,
-    borderRadius: Radius.lg,
-    borderWidth: 1.5,
+    borderRadius: Radius.xl,
+    borderWidth: 1,
     borderColor: Colors.border,
-    backgroundColor: '#F9FAFB',
+    backgroundColor: Colors.surfaceMuted,
   },
   durationCardActive: {
-    borderColor: Colors.primary,
-    backgroundColor: '#F0F9ED',
+    borderColor: Colors.ink,
+    borderWidth: 1.5,
+    backgroundColor: Colors.lavenderSoft,
   },
   durationTitle: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 4,
   },
   durationSub: {
@@ -520,17 +521,17 @@ const styles = StyleSheet.create({
   sensoryBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.tealLight,
+    backgroundColor: Colors.lavenderSoft,
     padding: 14,
-    borderRadius: Radius.lg,
-    borderWidth: 1.5,
-    borderColor: '#BFEFEB',
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    borderColor: Colors.lavenderLight,
     marginVertical: 16,
   },
   sensoryTitle: {
     ...Typography.caption,
     fontWeight: '800',
-    color: Colors.tealDark,
+    color: Colors.lavenderDark,
   },
   sensoryDesc: {
     ...Typography.caption,

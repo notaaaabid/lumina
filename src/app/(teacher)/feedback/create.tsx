@@ -138,7 +138,7 @@ export default function CreateFeedbackScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
   },
   scrollContent: {
     padding: 16,
@@ -146,9 +146,9 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: Radius.xxl,
     padding: 20,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     ...Shadows.card,
   },
@@ -161,7 +161,7 @@ const styles = StyleSheet.create({
   },
   studentNameVal: {
     ...Typography.title,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 12,
   },
   pillsGrid: {
@@ -171,20 +171,20 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   pillBtn: {
-    backgroundColor: '#F3F4F6',
-    paddingHorizontal: 12,
+    backgroundColor: Colors.surfaceMuted,
+    paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: Radius.md,
-    borderWidth: 1.5,
+    borderRadius: Radius.full,
+    borderWidth: 1,
     borderColor: Colors.border,
   },
   pillBtnActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primaryDark,
+    backgroundColor: Colors.ink,
+    borderColor: Colors.ink,
   },
   pillBtnText: {
     ...Typography.small,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     fontWeight: '700',
   },
   pillBtnTextActive: {

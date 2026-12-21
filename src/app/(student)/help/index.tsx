@@ -82,18 +82,18 @@ export default function HelpScreen() {
 
         {/* Contact Support Card */}
         <View style={styles.contactCard}>
-          <Ionicons name="chatbubbles-outline" size={32} color={Colors.tealDark} style={{ marginBottom: 8 }} />
+          <Ionicons name="chatbubbles-outline" size={32} color={Colors.lavenderDark} style={{ marginBottom: 8 }} />
           <Text style={styles.contactTitle}>Still need assistance?</Text>
           <Text style={styles.contactSub}>
             Our friendly accessibility and support team is here to assist anytime.
           </Text>
 
           <PrimaryButton
-            title="CONTACT LUMINA SUPPORT"
+            title="Contact Lumina Support"
             onPress={handleContact}
             size="medium"
-            variant="blue"
-            style={{ marginTop: 12 }}
+            variant="primary"
+            style={{ marginTop: 14 }}
           />
         </View>
       </ScrollView>
@@ -104,18 +104,18 @@ export default function HelpScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
   },
   scrollContent: {
     padding: 16,
     paddingBottom: 40,
   },
   aboutCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    backgroundColor: Colors.lavenderLight,
+    borderRadius: Radius.xxl,
     padding: 20,
-    borderWidth: 1.5,
-    borderColor: Colors.border,
+    borderWidth: 1,
+    borderColor: Colors.lavender,
     alignItems: 'center',
     marginBottom: 20,
     ...Shadows.card,
@@ -123,12 +123,12 @@ const styles = StyleSheet.create({
   brandTitle: {
     fontSize: 26,
     fontWeight: '900',
-    color: Colors.textPrimary,
+    color: Colors.ink,
     letterSpacing: 1.5,
   },
   tagline: {
     ...Typography.subtitle,
-    color: Colors.primaryDark,
+    color: Colors.lavenderDark,
     marginTop: 2,
     marginBottom: 10,
   },
@@ -145,14 +145,14 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 12,
   },
   faqCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.lg,
+    borderRadius: Radius.xl,
     padding: 16,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 10,
     ...Shadows.subtle,
@@ -164,7 +164,7 @@ const styles = StyleSheet.create({
   },
   faqQ: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     flex: 1,
     marginRight: 8,
   },
@@ -178,17 +178,17 @@ const styles = StyleSheet.create({
     paddingTop: 10,
   },
   contactCard: {
-    backgroundColor: Colors.tealLight,
-    borderRadius: Radius.xl,
+    backgroundColor: Colors.mintLight,
+    borderRadius: Radius.xxl,
     padding: 20,
     alignItems: 'center',
     marginTop: 16,
-    borderWidth: 1.5,
-    borderColor: '#BFEFEB',
+    borderWidth: 1,
+    borderColor: Colors.mint,
   },
   contactTitle: {
     ...Typography.subtitle,
-    color: Colors.tealDark,
+    color: Colors.ink,
     textAlign: 'center',
   },
   contactSub: {

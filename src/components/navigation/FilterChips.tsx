@@ -1,7 +1,6 @@
 import React from 'react';
 import { ScrollView, Text, StyleSheet, Pressable, ViewStyle } from 'react-native';
 import { Colors, Radius, Typography, Shadows } from '../../constants/theme';
-import * as Haptics from 'expo-haptics';
 import { useAccessibility } from '../../context/AccessibilityContext';
 
 export interface FilterChipOption {
@@ -24,11 +23,7 @@ export const FilterChips: React.FC<FilterChipsProps> = ({
   style,
 }) => {
   const { settings } = useAccessibility();
-
   const handleSelect = (id: string) => {
-    if (settings.hapticFeedback) {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    }
     onSelect(id);
   };
 
@@ -55,6 +50,7 @@ export const FilterChips: React.FC<FilterChipsProps> = ({
               style={[
                 styles.label,
                 isSelected ? styles.labelSelected : styles.labelUnselected,
+                { fontSize: Math.round(13 * settings.textScaleMultiplier) },
               ]}
             >
               {opt.label}
@@ -77,11 +73,13 @@ const styles = StyleSheet.create({
     borderRadius: Radius.full,
     marginRight: 8,
     borderWidth: 1.5,
+    minHeight: 38,
+    justifyContent: 'center',
     ...Shadows.subtle,
   },
   chipSelected: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primaryDark,
+    backgroundColor: Colors.ink,
+    borderColor: Colors.ink,
   },
   chipUnselected: {
     backgroundColor: '#FFFFFF',
@@ -95,6 +93,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   labelUnselected: {
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
 });

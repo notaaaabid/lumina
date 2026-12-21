@@ -9,42 +9,89 @@ import { StatusBadge } from '../../../components/common/StatusBadge';
 import { PrimaryButton } from '../../../components/common/PrimaryButton';
 import { SecondaryButton } from '../../../components/common/SecondaryButton';
 import { useAccessibility } from '../../../context/AccessibilityContext';
+import { useAuth } from '../../../context/AuthContext';
 import { useToast } from '../../../context/ToastContext';
-import { assignmentService, INITIAL_ASSIGNMENTS } from '../../../services/assignments/assignmentService';
+import { assignmentService, isAssignmentVerifiedCompleted } from '../../../services/assignments/assignmentService';
+import { XP_REWARD_RULES } from '../../../services/rewards/xpService';
+import { feedbackService } from '../../../services/feedback/feedbackService';
 import { StudentAssignment } from '../../../types';
 
 export default function AssignmentDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const assignmentId = id || 'asg_01';
+  const assignmentId = id || '';
 
-  const [assignment, setAssignment] = useState<StudentAssignment>(INITIAL_ASSIGNMENTS[0]);
+  const [assignment, setAssignment] = useState<StudentAssignment | null>(null);
+  const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const { user } = useAuth();
   const { settings } = useAccessibility();
   const { showSuccess, showError } = useToast();
 
   useEffect(() => {
-    assignmentService.getAssignmentById(assignmentId).then((a) => {
-      if (a) setAssignment(a);
+    let active = true;
+    if (!assignmentId) {
+      setLoading(false);
+      return;
+    }
+    assignmentService.getAssignmentById(assignmentId, user?.id).then((a) => {
+      if (!active) return;
+      setAssignment(a || null);
+      setLoading(false);
     });
-  }, [assignmentId]);
+    return () => {
+      active = false;
+    };
+  }, [assignmentId, user?.id]);
 
   const handleSubmitAssignment = async () => {
+    if (!assignment) return;
     setSubmitting(true);
     try {
+      // Submitting does NOT grant XP — XP is awarded only after Admin verification.
       const updated = await assignmentService.updateAssignmentStatus(assignment.id, 'SUBMITTED');
       if (updated) setAssignment(updated);
       setSubmitting(false);
-      showSuccess('Assignment Submitted! 🌟', 'Sent to your teacher for gentle review.');
+      void feedbackService.trigger('ASSIGNMENT_SUBMITTED');
+      showSuccess(
+        'Assignment Submitted!',
+        'Sent for Admin verification. 30 XP will be awarded once verified.'
+      );
     } catch {
       setSubmitting(false);
       showError('Could not submit. Your progress is saved.');
     }
   };
 
-  const isCompletedOrSubmitted =
-    assignment.status === 'COMPLETED' ||
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <Header title="Assignment Details" showBack />
+        <View style={{ padding: 24, alignItems: 'center' }}>
+          <Text style={styles.descriptionText}>Loading assignment...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!assignment) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <Header title="Assignment Details" showBack />
+        <View style={{ padding: 24, alignItems: 'center' }}>
+          <Text style={styles.title}>Assignment not found</Text>
+          <Text style={styles.descriptionText}>
+            This assignment may not belong to your account or has been removed.
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const isVerifiedCompleted = isAssignmentVerifiedCompleted(assignment);
+  const isSubmittedPendingVerification =
     assignment.status === 'SUBMITTED' ||
-    assignment.status === 'REVIEWED';
+    assignment.status === 'REVIEWED' ||
+    (assignment.status === 'COMPLETED' && !assignment.adminVerified);
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -53,10 +100,23 @@ export default function AssignmentDetailScreen() {
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         <View style={styles.card}>
           <View style={styles.topRow}>
-            <StatusBadge status={assignment.status} />
+            <StatusBadge
+              status={assignment.status}
+              customLabel={
+                isVerifiedCompleted
+                  ? 'Verified'
+                  : isSubmittedPendingVerification
+                  ? 'Pending Verification'
+                  : assignment.status === 'REJECTED'
+                  ? 'Needs Revision'
+                  : undefined
+              }
+            />
             <View style={styles.xpPill}>
               <Ionicons name="flash" size={14} color="#B58300" />
-              <Text style={styles.xpText}>+{assignment.xpReward} XP</Text>
+              <Text style={styles.xpText}>
+                +{assignment.xpReward || XP_REWARD_RULES.ASSIGNMENT_VERIFIED} XP on verification
+              </Text>
             </View>
           </View>
 
@@ -102,28 +162,40 @@ export default function AssignmentDetailScreen() {
               style={{ marginTop: 20 }}
             />
 
-            {!isCompletedOrSubmitted ? (
+            {isVerifiedCompleted ? (
+              <View style={styles.submittedBanner}>
+                <Ionicons name="checkmark-circle" size={24} color={Colors.primary} style={{ marginRight: 8 }} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.submittedTitle}>Verified & Completed (+30 XP) ✓</Text>
+                  <Text style={styles.submittedSub}>
+                    Admin verification confirmed. Recorded in your Profile and Learning Plan.
+                  </Text>
+                </View>
+              </View>
+            ) : isSubmittedPendingVerification ? (
+              <View style={[styles.submittedBanner, { backgroundColor: Colors.butterLight, borderColor: Colors.butter }]}>
+                <Ionicons name="time-outline" size={24} color={Colors.butterDark} style={{ marginRight: 8 }} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.submittedTitle, { color: Colors.butterDark }]}>
+                    Submitted — Pending Admin Verification
+                  </Text>
+                  <Text style={styles.submittedSub}>
+                    30 XP will be credited once an authorized Admin reviews and verifies this submission.
+                  </Text>
+                </View>
+              </View>
+            ) : (
               <SecondaryButton
-                title="Mark as Finished & Submit"
+                title={
+                  assignment.status === 'REJECTED'
+                    ? 'Revise & Resubmit'
+                    : 'Mark as Finished & Submit'
+                }
                 onPress={handleSubmitAssignment}
                 loading={submitting}
                 size="large"
                 style={{ marginTop: 10 }}
               />
-            ) : (
-              <View style={styles.submittedBanner}>
-                <Ionicons name="checkmark-circle" size={24} color={Colors.primary} style={{ marginRight: 8 }} />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.submittedTitle}>
-                    {assignment.status === 'SUBMITTED' ? 'Submitted for Teacher Review' : 'Task Completed ✓'}
-                  </Text>
-                  <Text style={styles.submittedSub}>
-                    {assignment.status === 'SUBMITTED'
-                      ? 'Your teacher will provide feedback soon.'
-                      : 'Great effort on completing your assignment!'}
-                  </Text>
-                </View>
-              </View>
             )}
           </View>
         </View>
@@ -135,7 +207,7 @@ export default function AssignmentDetailScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
   },
   scrollContent: {
     padding: 16,
@@ -143,9 +215,9 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: Radius.xxl,
     padding: 20,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     ...Shadows.card,
   },
@@ -158,7 +230,7 @@ const styles = StyleSheet.create({
   xpPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFF8D9',
+    backgroundColor: Colors.butterLight,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: Radius.full,
@@ -166,12 +238,12 @@ const styles = StyleSheet.create({
   xpText: {
     ...Typography.small,
     fontWeight: '800',
-    color: '#8A6200',
+    color: Colors.butterDark,
     marginLeft: 4,
   },
   title: {
     ...Typography.heading,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 8,
   },
   teacherMeta: {
@@ -187,7 +259,7 @@ const styles = StyleSheet.create({
   dueDateBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F3F4F6',
+    backgroundColor: Colors.surfaceMuted,
     padding: 12,
     borderRadius: Radius.lg,
     marginBottom: 16,
@@ -195,11 +267,11 @@ const styles = StyleSheet.create({
   dueDateText: {
     ...Typography.body,
     fontWeight: '700',
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   sectionHeader: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 8,
   },
   descriptionText: {
@@ -208,10 +280,10 @@ const styles = StyleSheet.create({
     lineHeight: 22,
   },
   feedbackCard: {
-    backgroundColor: Colors.tealLight,
-    borderRadius: Radius.lg,
-    borderWidth: 1.5,
-    borderColor: '#BFEFEB',
+    backgroundColor: Colors.lavenderLight,
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    borderColor: Colors.lavender,
     padding: 14,
     marginTop: 16,
   },
@@ -222,11 +294,11 @@ const styles = StyleSheet.create({
   },
   feedbackTitle: {
     ...Typography.subtitle,
-    color: Colors.tealDark,
+    color: Colors.lavenderDark,
   },
   feedbackText: {
     ...Typography.body,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     lineHeight: 20,
     fontStyle: 'italic',
   },
@@ -236,14 +308,16 @@ const styles = StyleSheet.create({
   submittedBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F0F9ED',
-    borderRadius: Radius.lg,
+    backgroundColor: Colors.mintLight,
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    borderColor: Colors.mint,
     padding: 14,
     marginTop: 12,
   },
   submittedTitle: {
     ...Typography.subtitle,
-    color: Colors.primaryDark,
+    color: Colors.mintDark,
   },
   submittedSub: {
     ...Typography.caption,

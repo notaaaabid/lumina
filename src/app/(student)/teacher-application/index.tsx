@@ -24,7 +24,7 @@ import { SubjectId, TeacherApplicationStatus, TeacherApplication } from '../../.
 export default function TeacherApplicationScreen() {
   const { user, studentProfile, updateStudentProfile, refreshSessionFromBackend } = useAuth();
   const { settings } = useAccessibility();
-  const { showSuccess, showError, showInfo } = useToast();
+  const { showSuccess, showError } = useToast();
 
   const [existingApp, setExistingApp] = useState<TeacherApplication | null>(null);
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1); // 1: Eligibility, 2: Form, 3: Review
@@ -97,9 +97,9 @@ export default function TeacherApplicationScreen() {
     setLoading(true);
     try {
       const app = await teacherService.submitTeacherApplication({
-        applicantId: user?.id || 'usr_student_alex_01',
-        applicantName: user?.name || 'Alex Rivera',
-        applicantEmail: user?.email || 'alex@lumina.app',
+        applicantId: user?.id || '',
+        applicantName: user?.name || 'Learner',
+        applicantEmail: user?.email || '',
         qualifications: qualifications.trim(),
         experienceYears: parseInt(experienceYears, 10) || 1,
         subjects: selectedSubjects,
@@ -120,31 +120,9 @@ export default function TeacherApplicationScreen() {
     }
   };
 
-  const handleSimulateAdminAction = async (action: 'APPROVE' | 'REJECT') => {
-    if (!user?.id) return;
-    setLoading(true);
-    try {
-      const reason =
-        action === 'REJECT'
-          ? 'Requires accredited clinical or special education certification documentation (e.g. BCBA, M.Ed.).'
-          : undefined;
-
-      await teacherService.simulateAdminReviewApplication(user.id, action, reason);
-      await refreshSessionFromBackend();
-      const updatedApp = await teacherService.getApplicationByApplicantId(user.id);
-      setExistingApp(updatedApp);
-      setLoading(false);
-
-      if (action === 'APPROVE') {
-        showSuccess('Admin Approved! 🎉', 'Your application was approved by the Admin team.');
-      } else {
-        showInfo('Admin Decision: Rejection Recorded', 'Rejection reason updated from Admin review.');
-      }
-    } catch {
-      setLoading(false);
-      showError('Failed to simulate admin review action.');
-    }
-  };
+  // NOTE (Development): To test the Teacher role, an Admin sets `publicMetadata: { "role": "TEACHER" }`
+  // via the Admin portal/Backend API or manually in Clerk Dashboard -> Users -> Metadata -> Public.
+  // Submitting this form never changes the authenticated user's role.
 
   const handleReapply = async () => {
     await updateStudentProfile({
@@ -184,29 +162,26 @@ export default function TeacherApplicationScreen() {
             </Text>
 
             <Text style={styles.bodyText}>
-              Congratulations! Your teacher credentials and sensory-safe pledge have been approved by the Lumina Administration team. You are now authorized to guide learners.
+              Your educator application was approved by the Lumina Administration team. Once your administrator activates your Teacher role in Clerk, sign back in (or refresh your session) to open the Teacher portal.
             </Text>
 
-            <View style={styles.approvedHighlights}>
-              <View style={styles.highlightRow}>
-                <Ionicons name="shield-checkmark" size={18} color={Colors.primary} style={{ marginRight: 8 }} />
-                <Text style={styles.highlightText}>Certified Special Education & Sensory-Safe Educator</Text>
-              </View>
-              <View style={styles.highlightRow}>
-                <Ionicons name="people" size={18} color={Colors.blue} style={{ marginRight: 8 }} />
-                <Text style={styles.highlightText}>Authorized 1-on-1 consultations with matched students</Text>
-              </View>
-              <View style={styles.highlightRow}>
-                <Ionicons name="videocam" size={18} color={Colors.purple} style={{ marginRight: 8 }} />
-                <Text style={styles.highlightText}>Access to sensory-friendly LiveKit video sessions</Text>
-              </View>
-            </View>
-
             <PrimaryButton
-              title="CONTINUE TO TEACHER ONBOARDING"
-              onPress={() => router.replace('/(teacher)/onboarding' as any)}
+              title="REFRESH ACCOUNT STATUS"
+              onPress={async () => {
+                setLoading(true);
+                await refreshSessionFromBackend();
+                setLoading(false);
+              }}
+              loading={loading}
               size="large"
               style={{ marginTop: 20 }}
+            />
+
+            <SecondaryButton
+              title="Return to Student Profile"
+              onPress={() => router.replace('/(student)/profile')}
+              size="large"
+              style={{ marginTop: 10 }}
             />
           </View>
         </ScrollView>
@@ -274,37 +249,6 @@ export default function TeacherApplicationScreen() {
               size="large"
               style={{ marginTop: 20 }}
             />
-          </View>
-
-          {/* Admin Web App Simulator Card */}
-          <View style={[styles.card, { marginTop: 16, borderColor: Colors.teal }]}>
-            <View style={styles.adminSimHeader}>
-              <Ionicons name="server-outline" size={20} color={Colors.tealDark} style={{ marginRight: 8 }} />
-              <Text style={styles.adminSimTitle}>Admin Web App Review Pipeline (Simulator)</Text>
-            </View>
-            <Text style={styles.adminSimDesc}>
-              The Admin Web App is authoritative for approving applications and assigning the TEACHER role. Use these controls to test backend sync:
-            </Text>
-
-            <View style={styles.adminSimBtnRow}>
-              <Pressable
-                onPress={() => handleSimulateAdminAction('APPROVE')}
-                disabled={loading}
-                style={[styles.simBtn, { backgroundColor: Colors.primary }]}
-              >
-                <Ionicons name="checkmark" size={16} color="#FFFFFF" style={{ marginRight: 6 }} />
-                <Text style={styles.simBtnText}>Simulate Approval</Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => handleSimulateAdminAction('REJECT')}
-                disabled={loading}
-                style={[styles.simBtn, { backgroundColor: Colors.red }]}
-              >
-                <Ionicons name="close" size={16} color="#FFFFFF" style={{ marginRight: 6 }} />
-                <Text style={styles.simBtnText}>Simulate Rejection</Text>
-              </Pressable>
-            </View>
           </View>
         </ScrollView>
       </SafeAreaView>
@@ -421,7 +365,7 @@ export default function TeacherApplicationScreen() {
             <Text
               style={[
                 styles.stepLabel,
-                currentStep === step && { color: Colors.primaryDark, fontWeight: '800' },
+                currentStep === step && { color: Colors.ink, fontWeight: '800' },
               ]}
             >
               {step === 1 ? 'Eligibility' : step === 2 ? 'Details' : 'Review'}
@@ -435,7 +379,7 @@ export default function TeacherApplicationScreen() {
         {currentStep === 1 && (
           <View style={styles.card}>
             <View style={styles.infoBanner}>
-              <Ionicons name="shield-checkmark" size={24} color={Colors.tealDark} style={{ marginRight: 10 }} />
+              <Ionicons name="shield-checkmark" size={24} color={Colors.lavenderDark} style={{ marginRight: 10 }} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.infoTitle}>Lumina Educator Standards</Text>
                 <Text style={styles.infoText}>
@@ -451,9 +395,9 @@ export default function TeacherApplicationScreen() {
               style={[styles.checkRow, hasCredential && styles.checkRowActive]}
             >
               <Ionicons
-                name={hasCredential ? 'checkbox' : 'square-outline'}
+                name={hasCredential ? 'checkmark-circle' : 'ellipse-outline'}
                 size={24}
-                color={hasCredential ? Colors.primary : Colors.textMuted}
+                color={hasCredential ? Colors.ink : Colors.textMuted}
                 style={{ marginRight: 12 }}
               />
               <View style={{ flex: 1 }}>
@@ -469,9 +413,9 @@ export default function TeacherApplicationScreen() {
               style={[styles.checkRow, pledgeSensorySafe && styles.checkRowActive]}
             >
               <Ionicons
-                name={pledgeSensorySafe ? 'checkbox' : 'square-outline'}
+                name={pledgeSensorySafe ? 'checkmark-circle' : 'ellipse-outline'}
                 size={24}
-                color={pledgeSensorySafe ? Colors.primary : Colors.textMuted}
+                color={pledgeSensorySafe ? Colors.ink : Colors.textMuted}
                 style={{ marginRight: 12 }}
               />
               <View style={{ flex: 1 }}>
@@ -487,9 +431,9 @@ export default function TeacherApplicationScreen() {
               style={[styles.checkRow, understandAdminReview && styles.checkRowActive]}
             >
               <Ionicons
-                name={understandAdminReview ? 'checkbox' : 'square-outline'}
+                name={understandAdminReview ? 'checkmark-circle' : 'ellipse-outline'}
                 size={24}
-                color={understandAdminReview ? Colors.primary : Colors.textMuted}
+                color={understandAdminReview ? Colors.ink : Colors.textMuted}
                 style={{ marginRight: 12 }}
               />
               <View style={{ flex: 1 }}>
@@ -665,7 +609,7 @@ export default function TeacherApplicationScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
   },
   scrollContent: {
     padding: 16,
@@ -686,16 +630,16 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: Radius.full,
-    backgroundColor: '#E5E7EB',
+    backgroundColor: Colors.surfaceMuted,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 4,
   },
   stepCircleActive: {
-    backgroundColor: Colors.primary,
+    backgroundColor: Colors.ink,
   },
   stepCircleDone: {
-    backgroundColor: Colors.primaryDark,
+    backgroundColor: Colors.mintDark,
   },
   stepNum: {
     ...Typography.small,
@@ -710,25 +654,25 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: Radius.xxl,
     padding: 20,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     ...Shadows.card,
   },
   infoBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.tealLight,
+    backgroundColor: Colors.lavenderSoft,
     padding: 14,
-    borderRadius: Radius.lg,
-    borderWidth: 1.5,
-    borderColor: '#BFEFEB',
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    borderColor: Colors.lavenderLight,
     marginBottom: 16,
   },
   infoTitle: {
     ...Typography.subtitle,
-    color: Colors.tealDark,
+    color: Colors.lavenderDark,
     marginBottom: 2,
   },
   infoText: {
@@ -739,26 +683,27 @@ const styles = StyleSheet.create({
   sectionHeader: {
     ...Typography.caption,
     fontWeight: '800',
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 12,
   },
   checkRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    backgroundColor: '#F9FAFB',
+    backgroundColor: Colors.surfaceMuted,
     padding: 14,
-    borderRadius: Radius.lg,
-    borderWidth: 1.5,
+    borderRadius: Radius.xl,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 12,
   },
   checkRowActive: {
-    borderColor: Colors.primary,
-    backgroundColor: '#F2FAF0',
+    borderColor: Colors.ink,
+    borderWidth: 1.5,
+    backgroundColor: Colors.lavenderSoft,
   },
   checkTitle: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 4,
   },
   checkDesc: {
@@ -769,7 +714,7 @@ const styles = StyleSheet.create({
   sectionLabel: {
     ...Typography.caption,
     fontWeight: '800',
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 10,
     marginTop: 6,
   },
@@ -779,26 +724,26 @@ const styles = StyleSheet.create({
   subPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F3F4F6',
+    backgroundColor: Colors.surfaceMuted,
     paddingHorizontal: 14,
     paddingVertical: 10,
-    borderRadius: Radius.lg,
-    borderWidth: 1.5,
+    borderRadius: Radius.full,
+    borderWidth: 1,
     borderColor: Colors.border,
   },
   subPillActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primaryDark,
+    backgroundColor: Colors.ink,
+    borderColor: Colors.ink,
   },
   subPillText: {
     ...Typography.body,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   reviewBox: {
-    backgroundColor: '#F9FAFB',
-    borderRadius: Radius.lg,
+    backgroundColor: Colors.surfaceMuted,
+    borderRadius: Radius.xl,
     padding: 14,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginVertical: 14,
   },
@@ -813,25 +758,25 @@ const styles = StyleSheet.create({
   },
   reviewVal: {
     ...Typography.body,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   pledgeVerifiedRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F0F9ED',
+    backgroundColor: Colors.mintLight,
     padding: 12,
-    borderRadius: Radius.md,
+    borderRadius: Radius.xl,
   },
   pledgeVerifiedText: {
     ...Typography.caption,
     fontWeight: '700',
-    color: Colors.primaryDark,
+    color: Colors.mintDark,
   },
   iconCircleApproved: {
     width: 80,
     height: 80,
     borderRadius: Radius.full,
-    backgroundColor: '#F0F9ED',
+    backgroundColor: Colors.mintLight,
     alignItems: 'center',
     justifyContent: 'center',
     alignSelf: 'center',
@@ -841,7 +786,7 @@ const styles = StyleSheet.create({
     width: 80,
     height: 80,
     borderRadius: Radius.full,
-    backgroundColor: '#FFF8D9',
+    backgroundColor: Colors.butterLight,
     alignItems: 'center',
     justifyContent: 'center',
     alignSelf: 'center',
@@ -851,7 +796,7 @@ const styles = StyleSheet.create({
     width: 80,
     height: 80,
     borderRadius: Radius.full,
-    backgroundColor: '#FEECEC',
+    backgroundColor: Colors.redLight,
     alignItems: 'center',
     justifyContent: 'center',
     alignSelf: 'center',
@@ -860,7 +805,7 @@ const styles = StyleSheet.create({
   headline: {
     ...Typography.heading,
     textAlign: 'center',
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 8,
   },
   bodyText: {
@@ -871,8 +816,8 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   approvedHighlights: {
-    backgroundColor: '#F9FAFB',
-    borderRadius: Radius.lg,
+    backgroundColor: Colors.surfaceMuted,
+    borderRadius: Radius.xl,
     padding: 14,
     gap: 10,
   },
@@ -882,14 +827,14 @@ const styles = StyleSheet.create({
   },
   highlightText: {
     ...Typography.body,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     flex: 1,
   },
   summaryBox: {
-    backgroundColor: '#F9FAFB',
-    borderRadius: Radius.lg,
+    backgroundColor: Colors.surfaceMuted,
+    borderRadius: Radius.xl,
     padding: 14,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginVertical: 10,
   },
@@ -909,69 +854,37 @@ const styles = StyleSheet.create({
   },
   summaryVal: {
     ...Typography.body,
-    color: Colors.textPrimary,
-  },
-  adminSimHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  adminSimTitle: {
-    ...Typography.subtitle,
-    color: Colors.tealDark,
-  },
-  adminSimDesc: {
-    ...Typography.caption,
-    color: Colors.textSecondary,
-    lineHeight: 18,
-    marginBottom: 12,
-  },
-  adminSimBtnRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  simBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-    borderRadius: Radius.lg,
-  },
-  simBtnText: {
-    ...Typography.small,
-    color: '#FFFFFF',
-    fontWeight: '800',
+    color: Colors.ink,
   },
   rejectionReasonBox: {
-    backgroundColor: '#FFF2F2',
-    borderWidth: 1.5,
-    borderColor: '#FFD4D4',
-    borderRadius: Radius.lg,
+    backgroundColor: Colors.redLight,
+    borderWidth: 1,
+    borderColor: '#F9C6CA',
+    borderRadius: Radius.xl,
     padding: 14,
     marginBottom: 16,
   },
   rejectionReasonLabel: {
     ...Typography.small,
     fontWeight: '800',
-    color: Colors.red,
+    color: Colors.redDark,
     marginBottom: 4,
   },
   rejectionReasonText: {
     ...Typography.body,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     lineHeight: 20,
   },
   criteriaChecklist: {
-    backgroundColor: '#F9FAFB',
-    borderRadius: Radius.lg,
+    backgroundColor: Colors.surfaceMuted,
+    borderRadius: Radius.xl,
     padding: 14,
     marginBottom: 10,
   },
   criteriaTitle: {
     ...Typography.caption,
     fontWeight: '800',
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 6,
   },
   criteriaItem: {

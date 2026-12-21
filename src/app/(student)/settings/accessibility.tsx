@@ -10,10 +10,8 @@ export default function AccessibilitySettingsScreen() {
   const {
     settings,
     setTextSize,
-    toggleSimpleInterface,
-    toggleHighContrast,
-    toggleReducedAnimation,
     toggleSoundEffects,
+    toggleHapticFeedback,
     updateSettings,
   } = useAccessibility();
 
@@ -47,7 +45,7 @@ export default function AccessibilitySettingsScreen() {
           </Text>
         </View>
 
-        {/* Text Size Scale Selection */}
+        {/* Text Size Scale & Reading Audio Selection */}
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Reading Text Size</Text>
           <Text style={styles.cardDesc}>
@@ -66,7 +64,7 @@ export default function AccessibilitySettingsScreen() {
                   <Text
                     style={[
                       styles.sizeBtnText,
-                      isSelected && { color: Colors.primaryDark, fontWeight: '800' },
+                      isSelected && { color: '#FFFFFF', fontWeight: '800' },
                     ]}
                   >
                     {size === 'STANDARD' ? 'Standard' : size === 'LARGE' ? 'Large' : 'Extra Lg'}
@@ -75,80 +73,16 @@ export default function AccessibilitySettingsScreen() {
               );
             })}
           </View>
-        </View>
 
-        {/* Sensory Toggles */}
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Sensory Toggles</Text>
-
-          {/* Simple Interface Mode */}
-          <Pressable onPress={toggleSimpleInterface} style={styles.row}>
-            <View style={{ flex: 1, marginRight: 12 }}>
-              <Text style={styles.rowLabel}>Simple Interface Mode</Text>
-              <Text style={styles.rowDesc}>
-                Reduces visual clutter, hides decorative badges, and expands spacing for focus.
-              </Text>
-            </View>
-            <Ionicons
-              name={settings.simpleInterface ? 'checkbox' : 'square-outline'}
-              size={26}
-              color={settings.simpleInterface ? Colors.primary : Colors.textMuted}
-            />
-          </Pressable>
-
-          {/* High Contrast */}
-          <Pressable onPress={toggleHighContrast} style={styles.row}>
-            <View style={{ flex: 1, marginRight: 12 }}>
-              <Text style={styles.rowLabel}>High Contrast Elements</Text>
-              <Text style={styles.rowDesc}>
-                Uses stark high-contrast borders and deep text tones.
-              </Text>
-            </View>
-            <Ionicons
-              name={settings.highContrast ? 'checkbox' : 'square-outline'}
-              size={26}
-              color={settings.highContrast ? Colors.primary : Colors.textMuted}
-            />
-          </Pressable>
-
-          {/* Reduced Animation */}
-          <Pressable onPress={toggleReducedAnimation} style={styles.row}>
-            <View style={{ flex: 1, marginRight: 12 }}>
-              <Text style={styles.rowLabel}>Reduced Animation</Text>
-              <Text style={styles.rowDesc}>
-                Turns off pulsing rings and screen movement to reduce visual strain.
-              </Text>
-            </View>
-            <Ionicons
-              name={settings.reducedAnimation ? 'checkbox' : 'square-outline'}
-              size={26}
-              color={settings.reducedAnimation ? Colors.primary : Colors.textMuted}
-            />
-          </Pressable>
-
-          {/* Sound Effects */}
-          <Pressable onPress={toggleSoundEffects} style={styles.row}>
-            <View style={{ flex: 1, marginRight: 12 }}>
-              <Text style={styles.rowLabel}>Sound Effects & Chimes</Text>
-              <Text style={styles.rowDesc}>
-                Plays gentle auditory chime when completing questions.
-              </Text>
-            </View>
-            <Ionicons
-              name={settings.soundEffects ? 'checkbox' : 'square-outline'}
-              size={26}
-              color={settings.soundEffects ? Colors.primary : Colors.textMuted}
-            />
-          </Pressable>
-
-          {/* Audio Instructions Autoplay */}
           <Pressable
             onPress={() =>
               updateSettings({
                 audioInstructionsAutoplay: !settings.audioInstructionsAutoplay,
               })
             }
-            style={[styles.row, { borderBottomWidth: 0 }]}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: settings.audioInstructionsAutoplay }}
+            style={[styles.row, { borderBottomWidth: 0, marginTop: 14, paddingBottom: 2 }]}
           >
             <View style={{ flex: 1, marginRight: 12 }}>
               <Text style={styles.rowLabel}>Auto-Read Questions Aloud</Text>
@@ -157,9 +91,56 @@ export default function AccessibilitySettingsScreen() {
               </Text>
             </View>
             <Ionicons
-              name={settings.audioInstructionsAutoplay ? 'checkbox' : 'square-outline'}
-              size={26}
-              color={settings.audioInstructionsAutoplay ? Colors.primary : Colors.textMuted}
+              name={settings.audioInstructionsAutoplay ? 'checkmark-circle' : 'ellipse-outline'}
+              size={25}
+              color={settings.audioInstructionsAutoplay ? Colors.ink : Colors.textMuted}
+            />
+          </Pressable>
+        </View>
+
+        {/* Sensory Toggles */}
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>Sensory Toggles</Text>
+
+          {/* Sound Effects & Chimes */}
+          <Pressable
+            onPress={toggleSoundEffects}
+            accessibilityRole="switch"
+            accessibilityLabel="Sound Effects & Chimes"
+            accessibilityState={{ checked: settings.soundEnabled }}
+            style={styles.row}
+          >
+            <View style={{ flex: 1, marginRight: 12 }}>
+              <Text style={styles.rowLabel}>Sound Effects & Chimes</Text>
+              <Text style={styles.rowDesc}>
+                Plays gentle sounds for correct answers, achievements and learning milestones.
+              </Text>
+            </View>
+            <Ionicons
+              name={settings.soundEnabled ? 'checkmark-circle' : 'ellipse-outline'}
+              size={25}
+              color={settings.soundEnabled ? Colors.ink : Colors.textMuted}
+            />
+          </Pressable>
+
+          {/* Haptic Feedback */}
+          <Pressable
+            onPress={toggleHapticFeedback}
+            accessibilityRole="switch"
+            accessibilityLabel="Haptic Feedback"
+            accessibilityState={{ checked: settings.hapticsEnabled }}
+            style={[styles.row, { borderBottomWidth: 0 }]}
+          >
+            <View style={{ flex: 1, marginRight: 12 }}>
+              <Text style={styles.rowLabel}>Haptic Feedback</Text>
+              <Text style={styles.rowDesc}>
+                Provides gentle vibrations for learning interactions and achievements.
+              </Text>
+            </View>
+            <Ionicons
+              name={settings.hapticsEnabled ? 'checkmark-circle' : 'ellipse-outline'}
+              size={25}
+              color={settings.hapticsEnabled ? Colors.ink : Colors.textMuted}
             />
           </Pressable>
         </View>
@@ -171,31 +152,31 @@ export default function AccessibilitySettingsScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
   },
   scrollContent: {
     padding: 16,
     paddingBottom: 40,
   },
   previewBox: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    backgroundColor: Colors.lavenderLight,
+    borderRadius: Radius.xxl,
     padding: 18,
-    borderWidth: 2,
-    borderColor: Colors.primary,
+    borderWidth: 1.5,
+    borderColor: Colors.ink,
     marginBottom: 16,
-    ...Shadows.subtle,
+    ...Shadows.card,
   },
   previewTag: {
     ...Typography.small,
-    color: Colors.primaryDark,
+    color: Colors.lavenderDark,
     fontWeight: '800',
     fontSize: 10,
     marginBottom: 8,
   },
   previewHeadline: {
     ...Typography.heading,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 6,
   },
   previewBody: {
@@ -205,16 +186,16 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: Radius.xxl,
     padding: 20,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 16,
     ...Shadows.card,
   },
   cardTitle: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 6,
   },
   cardDesc: {
@@ -232,18 +213,18 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderWidth: 1.5,
     borderColor: Colors.border,
-    borderRadius: Radius.md,
+    borderRadius: Radius.full,
     paddingVertical: 12,
     alignItems: 'center',
   },
   sizeBtnActive: {
-    borderColor: Colors.primary,
-    backgroundColor: '#F0F9ED',
+    borderColor: Colors.ink,
+    backgroundColor: Colors.ink,
   },
   sizeBtnText: {
     ...Typography.caption,
     fontWeight: '700',
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   row: {
     flexDirection: 'row',
@@ -255,7 +236,7 @@ const styles = StyleSheet.create({
   rowLabel: {
     ...Typography.body,
     fontWeight: '700',
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   rowDesc: {
     ...Typography.caption,

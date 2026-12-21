@@ -1,6 +1,6 @@
 // ============================================================================
 // LUMINA TEACHER SERVICE
-// Teacher Discovery, Profiles, Booking, and Teacher Application Architecture
+// Teacher Discovery, Active Filtering, Appointed Relationships, and Booking
 // ============================================================================
 
 import {
@@ -8,8 +8,12 @@ import {
   SubjectId,
   TeacherApplication,
   TeacherApplicationStatus,
+  AccountStatus,
 } from '../../types';
 import { getItem, setItem, StorageKeys } from '../../lib/storage';
+import { request } from '../../lib/apiClient';
+import { authService } from '../auth/authService';
+import { sessionService } from '../sessions/sessionService';
 
 export interface TeacherListItem {
   id: string;
@@ -17,75 +21,101 @@ export interface TeacherListItem {
   title: string;
   avatar: string;
   specialization: string;
-  experienceYears: number;
-  teachingStyle: string;
+  experienceYears?: number;
+  teachingStyle?: string;
   subjects: SubjectId[];
-  rating: number;
-  totalReviews: number;
-  hourlyRate: number;
-  availableToday: boolean;
-  nextSlotText: string;
-  about: string;
+  rating?: number;
+  totalReviews?: number;
+  hourlyRate?: number;
+  availableToday?: boolean;
+  nextSlotText?: string;
+  about?: string;
   availableDays: string[];
+  isActive: boolean;
+  status?: 'ACTIVE' | 'INACTIVE';
+  accountStatus?: AccountStatus;
 }
 
-export const MOCK_TEACHERS: TeacherListItem[] = [
-  {
-    id: 'tch_sarah_jenkins',
-    name: 'Sarah Jenkins, M.Ed.',
-    title: 'Special Education & Neurodiversity Specialist',
-    avatar: '👩‍🏫',
-    specialization: 'ASD Structured Learning & Visual Math',
-    experienceYears: 9,
-    teachingStyle: 'Gentle, visual, patient, step-by-step with zero pressure',
-    subjects: ['math', 'english', 'lifeskills'],
-    rating: 4.95,
-    totalReviews: 48,
-    hourlyRate: 45,
-    availableToday: true,
-    nextSlotText: 'Today at 3:00 PM',
-    about:
-      'Passionate educator dedicated to unlocking confidence in autistic learners. I believe in sensory-safe learning spaces, visual scaffolds, and celebrating every victory no matter how small.',
-    availableDays: ['Monday', 'Wednesday', 'Friday'],
-  },
-  {
-    id: 'tch_david_chen',
-    name: 'David Chen',
-    title: 'Sensory-Friendly Literacy Coach',
-    avatar: '👨‍🏫',
-    specialization: 'Reading Comprehension & Visual Stories',
-    experienceYears: 6,
-    teachingStyle: 'Enthusiastic, structured, interactive, patient',
-    subjects: ['english', 'general'],
-    rating: 4.88,
-    totalReviews: 32,
-    hourlyRate: 40,
-    availableToday: false,
-    nextSlotText: 'Tomorrow at 11:00 AM',
-    about:
-      'Specialized in helping visual learners discover the joy of books using graphic organizers, predictable phonics, and interest-led vocabulary.',
-    availableDays: ['Tuesday', 'Thursday', 'Saturday'],
-  },
-  {
-    id: 'tch_elena_rodriguez',
-    name: 'Elena Rodriguez, BCBA',
-    title: 'Behavioral & Daily Independence Mentor',
-    avatar: '👩‍💼',
-    specialization: 'Self-Advocacy & Executive Functioning',
-    experienceYears: 8,
-    teachingStyle: 'Calm, empathetic, supportive, practical routines',
-    subjects: ['lifeskills', 'general'],
-    rating: 4.98,
-    totalReviews: 54,
-    hourlyRate: 50,
-    availableToday: true,
-    nextSlotText: 'Today at 5:00 PM',
-    about:
-      'Empowering students to build calm routines, navigate sensory sensitivities, and gain genuine independence in daily school and home tasks.',
-    availableDays: ['Monday', 'Tuesday', 'Thursday'],
-  },
-];
+// Keep empty by default so unpopulated backends never render hardcoded mock teachers.
+export const MOCK_TEACHERS: TeacherListItem[] = [];
 
+export function isTeacherActive(teacher: Partial<TeacherListItem> & Record<string, any>): boolean {
+  if (!teacher) return false;
+  const accountStatus = teacher.accountStatus ?? teacher.account_status;
+  if (typeof accountStatus === 'string' && accountStatus.toUpperCase() !== 'ACTIVE') {
+    return false;
+  }
+  const status = teacher.status;
+  if (typeof status === 'string') {
+    return status.toUpperCase() === 'ACTIVE';
+  }
+  const activeFlag = teacher.isActive ?? teacher.is_active;
+  if (typeof activeFlag === 'boolean') {
+    return activeFlag;
+  }
+  return false;
+}
+
+function normalizeTeacher(raw: Record<string, any>): TeacherListItem {
+  const active = isTeacherActive(raw);
+  const rawSubjects = Array.isArray(raw.subjects) ? raw.subjects : [];
+  const rawDays = Array.isArray(raw.availableDays)
+    ? raw.availableDays
+    : Array.isArray(raw.available_days)
+    ? raw.available_days
+    : [];
+
+  return {
+    id: String(raw.id || raw.userId || raw.user_id || ''),
+    name: String(raw.name || 'Teacher'),
+    title: String(raw.title || raw.qualification || ''),
+    avatar: String(raw.avatar || raw.profileImage || raw.profile_image || '👩‍🏫'),
+    specialization: String(raw.specialization || ''),
+    experienceYears:
+      typeof raw.experienceYears === 'number'
+        ? raw.experienceYears
+        : typeof raw.experience_years === 'number'
+        ? raw.experience_years
+        : undefined,
+    teachingStyle: raw.teachingStyle || raw.teaching_style || undefined,
+    subjects: rawSubjects as SubjectId[],
+    rating: typeof raw.rating === 'number' && raw.rating > 0 ? raw.rating : undefined,
+    totalReviews:
+      typeof raw.totalReviews === 'number'
+        ? raw.totalReviews
+        : typeof raw.total_reviews === 'number'
+        ? raw.total_reviews
+        : undefined,
+    hourlyRate:
+      typeof raw.hourlyRate === 'number'
+        ? raw.hourlyRate
+        : typeof raw.hourly_rate === 'number'
+        ? raw.hourly_rate
+        : undefined,
+    availableToday:
+      typeof raw.availableToday === 'boolean'
+        ? raw.availableToday
+        : typeof raw.available_today === 'boolean'
+        ? raw.available_today
+        : undefined,
+    nextSlotText: raw.nextSlotText || raw.next_slot_text || undefined,
+    about: raw.about || raw.bio || undefined,
+    availableDays: rawDays,
+    isActive: active,
+    status: active ? 'ACTIVE' : 'INACTIVE',
+    accountStatus: (raw.accountStatus || raw.account_status) as AccountStatus | undefined,
+  };
+}
+
+function extractTeacherArray(payload: any): Record<string, any>[] | null {
+  if (Array.isArray(payload)) return payload;
+  if (payload && typeof payload === 'object') {
+    if (Array.isArray(payload.teachers)) return payload.teachers;
+    if (Array.isArray(payload.items)) return payload.items;
+    if (Array.isArray(payload.data)) return payload.data;
+  }
+  return null;
+}
 
 export interface AuthorizedStudent {
   id: string;
@@ -176,37 +206,120 @@ export const MOCK_AUTHORIZED_STUDENTS_LIST: AuthorizedStudent[] = [
   },
 ];
 
+function applyTeacherFilters(
+  teachers: TeacherListItem[],
+  filters?: {
+    search?: string;
+    subject?: SubjectId;
+    availableTodayOnly?: boolean;
+    activeOnly?: boolean;
+  }
+): TeacherListItem[] {
+  const activeOnly = filters?.activeOnly !== false;
+  let list = activeOnly ? teachers.filter((t) => isTeacherActive(t)) : [...teachers];
+
+  if (filters?.search) {
+    const q = filters.search.toLowerCase();
+    list = list.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        t.specialization.toLowerCase().includes(q) ||
+        (t.teachingStyle || '').toLowerCase().includes(q) ||
+        (t.title || '').toLowerCase().includes(q)
+    );
+  }
+
+  if (filters?.subject) {
+    list = list.filter((t) => t.subjects.includes(filters.subject!));
+  }
+
+  if (filters?.availableTodayOnly) {
+    list = list.filter((t) => t.availableToday === true);
+  }
+
+  return list;
+}
+
 class TeacherService {
   async getTeachers(filters?: {
     search?: string;
     subject?: SubjectId;
     availableTodayOnly?: boolean;
+    activeOnly?: boolean;
   }): Promise<TeacherListItem[]> {
-    let list = [...MOCK_TEACHERS];
+    const token = authService.getCurrentSession()?.token;
+    const activeOnly = filters?.activeOnly !== false;
+    const query = activeOnly ? '?status=ACTIVE' : '';
 
-    if (filters?.search) {
-      const q = filters.search.toLowerCase();
-      list = list.filter(
-        (t) =>
-          t.name.toLowerCase().includes(q) ||
-          t.specialization.toLowerCase().includes(q) ||
-          t.teachingStyle.toLowerCase().includes(q)
-      );
+    const apiRes = await request<any>(`/teachers${query}`, {
+      method: 'GET',
+      token,
+      timeoutMs: 2500,
+    });
+
+    const apiList = !apiRes.error ? extractTeacherArray(apiRes.data) : null;
+    if (apiList !== null) {
+      const normalized = apiList.map(normalizeTeacher).filter((t) => Boolean(t.id));
+      await setItem(StorageKeys.TEACHERS, normalized);
+      return applyTeacherFilters(normalized, filters);
     }
 
-    if (filters?.subject) {
-      list = list.filter((t) => t.subjects.includes(filters.subject!));
-    }
+    const stored = await getItem<Record<string, any>[]>(StorageKeys.TEACHERS, []);
+    const list = (Array.isArray(stored) ? stored : [])
+      .map(normalizeTeacher)
+      .filter((t) => Boolean(t.id));
 
-    if (filters?.availableTodayOnly) {
-      list = list.filter((t) => t.availableToday);
-    }
-
-    return list;
+    return applyTeacherFilters(list, filters);
   }
 
   async getTeacherById(id: string): Promise<TeacherListItem | undefined> {
-    return MOCK_TEACHERS.find((t) => t.id === id);
+    const token = authService.getCurrentSession()?.token;
+    const apiRes = await request<any>(`/teachers/${encodeURIComponent(id)}`, {
+      method: 'GET',
+      token,
+      timeoutMs: 2500,
+    });
+
+    if (!apiRes.error && apiRes.data) {
+      const raw = apiRes.data.teacher || apiRes.data.data || apiRes.data;
+      if (raw && typeof raw === 'object' && (raw.id || raw.userId || raw.user_id)) {
+        return normalizeTeacher(raw);
+      }
+    }
+
+    const stored = await getItem<Record<string, any>[]>(StorageKeys.TEACHERS, []);
+    const normalized = (Array.isArray(stored) ? stored : []).map(normalizeTeacher);
+    return normalized.find((t) => t.id === id);
+  }
+
+  /**
+   * Returns only the student's permanently appointed/assigned teachers.
+   * Never returns general recommended teachers or one-off booked session teachers.
+   */
+  async getAppointedTeachers(
+    studentId?: string,
+    assignedTeacherIds?: string[]
+  ): Promise<TeacherListItem[]> {
+    if (!studentId) return [];
+    const token = authService.getCurrentSession()?.token;
+
+    const apiRes = await request<any>(
+      `/students/${encodeURIComponent(studentId)}/appointed-teachers`,
+      { method: 'GET', token, timeoutMs: 2500 }
+    );
+
+    const apiList = !apiRes.error ? extractTeacherArray(apiRes.data) : null;
+    if (apiList !== null) {
+      return apiList.map(normalizeTeacher).filter((t) => Boolean(t.id));
+    }
+
+    const ids = Array.isArray(assignedTeacherIds) ? assignedTeacherIds.filter(Boolean) : [];
+    if (ids.length === 0) return [];
+
+    const allStored = await getItem<Record<string, any>[]>(StorageKeys.TEACHERS, []);
+    const normalized = (Array.isArray(allStored) ? allStored : []).map(normalizeTeacher);
+    const idSet = new Set(ids);
+    return normalized.filter((t) => idSet.has(t.id));
   }
 
   // Teacher -> Authorized Students (Enforces backend authorization boundary)
@@ -231,28 +344,71 @@ class TeacherService {
     timeSlotText: string;
     studentNotes?: string;
   }): Promise<{ success: boolean; sessionId?: string; error?: string }> {
-    await new Promise((r) => setTimeout(r, 600));
+    const session = authService.getCurrentSession();
+    const studentUser = session?.user;
 
-    // Return success
-    const sessionId = 'sess_' + Date.now();
+    const apiRes = await request<{ id?: string; sessionId?: string }>('/sessions/book', {
+      method: 'POST',
+      body: {
+        studentId: studentUser?.id,
+        ...bookingData,
+      },
+      token: session?.token,
+      timeoutMs: 2500,
+    });
+
+    if (apiRes.status >= 400 && apiRes.error) {
+      return { success: false, error: apiRes.error };
+    }
+
+    const teacher = await this.getTeacherById(bookingData.teacherId);
+    const sessionId = apiRes.data?.sessionId || apiRes.data?.id || 'sess_' + Date.now();
+
+    await sessionService.addBookedSession({
+      id: sessionId,
+      teacherId: bookingData.teacherId,
+      teacherName: teacher?.name || 'Teacher',
+      teacherAvatar: teacher?.avatar || '👩‍🏫',
+      studentId: studentUser?.id || '',
+      studentName: studentUser?.name || 'Student',
+      studentAvatar: studentUser?.avatar || '🌱',
+      subjectId: bookingData.subjectId,
+      topic: `${bookingData.subjectId.toUpperCase()} Consultation`,
+      date: `${bookingData.dateText} • ${bookingData.timeSlotText}`,
+      rawDate: new Date().toISOString(),
+      durationMinutes: 45,
+      status: 'UPCOMING',
+      meetingRoomId: `room_lumina_${sessionId}`,
+      notes: bookingData.studentNotes,
+    });
+
     return {
       success: true,
       sessionId,
     };
   }
 
-  // Teacher Application for Students wanting to Become a Teacher
+  // Teacher Application Request (submitted for Admin review; never modifies user role)
   async submitTeacherApplication(
     application: Omit<TeacherApplication, 'id' | 'submittedAt' | 'status'>
   ): Promise<TeacherApplication> {
-    await new Promise((r) => setTimeout(r, 800));
+    const token = authService.getCurrentSession()?.token;
+    const apiRes = await request<TeacherApplication>('/teacher-applications', {
+      method: 'POST',
+      body: application,
+      token,
+      timeoutMs: 3000,
+    });
 
-    const newApp: TeacherApplication = {
-      ...application,
-      id: 'app_' + Date.now(),
-      submittedAt: new Date().toISOString(),
-      status: 'PENDING',
-    };
+    const newApp: TeacherApplication =
+      !apiRes.error && apiRes.data
+        ? apiRes.data
+        : {
+            ...application,
+            id: 'app_' + Date.now(),
+            submittedAt: new Date().toISOString(),
+            status: 'PENDING',
+          };
 
     const savedApps = await getItem<TeacherApplication[]>(
       StorageKeys.TEACHER_APPLICATIONS,
@@ -279,32 +435,6 @@ class TeacherService {
     return this.getLatestTeacherApplication(applicantId);
   }
 
-  // Admin Web App integration simulation (allows reviewing application transition)
-  async simulateAdminReviewApplication(
-    applicantId: string,
-    action: 'APPROVE' | 'REJECT',
-    rejectionReason?: string
-  ): Promise<TeacherApplicationStatus> {
-    const savedApps = await getItem<TeacherApplication[]>(
-      StorageKeys.TEACHER_APPLICATIONS,
-      []
-    );
-    const updatedApps = savedApps.map((a) => {
-      if (a.applicantId === applicantId) {
-        return {
-          ...a,
-          status: (action === 'APPROVE' ? 'APPROVED' : 'REJECTED') as TeacherApplicationStatus,
-          reviewedAt: new Date().toISOString(),
-          rejectionReason: action === 'REJECT' ? (rejectionReason || 'Additional ASD credential documentation needed.') : undefined,
-        };
-      }
-      return a;
-    });
-
-    await setItem(StorageKeys.TEACHER_APPLICATIONS, updatedApps);
-    return action === 'APPROVE' ? 'APPROVED' : 'REJECTED';
-  }
-
   // Completes teacher onboarding setup
   async completeTeacherOnboarding(
     userId: string,
@@ -318,7 +448,8 @@ class TeacherService {
       bio: profileData.bio || 'Dedicated educator supporting neurodivergent learners.',
       specialization: profileData.specialization || 'ASD Structured Learning & Visual Guidance',
       experienceYears: profileData.experienceYears || 5,
-      teachingStyle: profileData.teachingStyle || 'Gentle, visual, patient, step-by-step with zero pressure',
+      teachingStyle:
+        profileData.teachingStyle || 'Gentle, visual, patient, step-by-step with zero pressure',
       qualifications: profileData.qualifications || ['Certified Learning Specialist'],
       subjects: profileData.subjects || ['math', 'english'],
       rating: 5.0,

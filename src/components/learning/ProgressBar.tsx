@@ -6,13 +6,15 @@ export interface ProgressBarProps {
   progressPercent: number; // 0 to 100
   color?: string;
   height?: number;
+  showThumb?: boolean;
   style?: ViewStyle;
 }
 
 export const ProgressBar: React.FC<ProgressBarProps> = ({
   progressPercent,
-  color = Colors.primary,
-  height = 12,
+  color = Colors.lavender,
+  height = 10,
+  showThumb = false,
   style,
 }) => {
   const clamped = Math.min(100, Math.max(0, progressPercent));
@@ -20,8 +22,8 @@ export const ProgressBar: React.FC<ProgressBarProps> = ({
   return (
     <View
       style={[
-        styles.track,
-        { height, borderRadius: Radius.full },
+        styles.wrapper,
+        { height: showThumb ? Math.max(height, 18) : height },
         style,
       ]}
       accessibilityRole="progressbar"
@@ -29,25 +31,58 @@ export const ProgressBar: React.FC<ProgressBarProps> = ({
     >
       <View
         style={[
-          styles.fill,
-          {
-            width: `${clamped}%`,
-            backgroundColor: color,
-            borderRadius: Radius.full,
-          },
+          styles.track,
+          { height, borderRadius: Radius.full },
         ]}
-      />
+      >
+        <View
+          style={[
+            styles.fill,
+            {
+              width: `${clamped}%`,
+              backgroundColor: color,
+              borderRadius: Radius.full,
+            },
+          ]}
+        />
+      </View>
+
+      {showThumb ? (
+        <View
+          style={[
+            styles.thumb,
+            {
+              left: `${clamped}%`,
+              marginLeft: -9,
+            },
+          ]}
+        />
+      ) : null}
     </View>
   );
 };
 
 const styles = StyleSheet.create({
+  wrapper: {
+    width: '100%',
+    justifyContent: 'center',
+    position: 'relative',
+  },
   track: {
     width: '100%',
-    backgroundColor: '#EBEBEB',
+    backgroundColor: '#EDEBF5',
     overflow: 'hidden',
   },
   fill: {
     height: '100%',
+  },
+  thumb: {
+    position: 'absolute',
+    width: 18,
+    height: 18,
+    borderRadius: Radius.full,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 2,
+    borderColor: Colors.ink,
   },
 });

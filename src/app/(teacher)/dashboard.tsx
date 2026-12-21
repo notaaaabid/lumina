@@ -62,33 +62,33 @@ export default function TeacherDashboardScreen() {
       >
         {/* Metric Cards Row */}
         <View style={styles.metricsGrid}>
-          <View style={styles.metricCard}>
-            <View style={[styles.metricIconWrap, { backgroundColor: '#EAF6FF' }]}>
-              <Ionicons name="people" size={20} color={Colors.blue} />
+          <View style={[styles.metricCard, { backgroundColor: Colors.skyLight }]}>
+            <View style={styles.metricIconWrap}>
+              <Ionicons name="people" size={18} color={Colors.ink} />
             </View>
             <Text style={styles.metricVal}>12</Text>
             <Text style={styles.metricLabel}>Active Students</Text>
           </View>
 
-          <View style={styles.metricCard}>
-            <View style={[styles.metricIconWrap, { backgroundColor: '#F0F9ED' }]}>
-              <Ionicons name="videocam" size={20} color={Colors.primaryDark} />
+          <View style={[styles.metricCard, { backgroundColor: Colors.mintLight }]}>
+            <View style={styles.metricIconWrap}>
+              <Ionicons name="videocam" size={18} color={Colors.ink} />
             </View>
             <Text style={styles.metricVal}>{sessions.length}</Text>
             <Text style={styles.metricLabel}>Sessions Today</Text>
           </View>
 
-          <View style={styles.metricCard}>
-            <View style={[styles.metricIconWrap, { backgroundColor: '#FFF9E5' }]}>
-              <Ionicons name="star" size={20} color="#E5B200" />
+          <View style={[styles.metricCard, { backgroundColor: Colors.butterLight }]}>
+            <View style={styles.metricIconWrap}>
+              <Ionicons name="star" size={18} color={Colors.ink} />
             </View>
             <Text style={styles.metricVal}>{teacherProfile?.rating || 4.95}</Text>
             <Text style={styles.metricLabel}>Rating (48)</Text>
           </View>
 
-          <View style={styles.metricCard}>
-            <View style={[styles.metricIconWrap, { backgroundColor: Colors.purpleLight }]}>
-              <Ionicons name="document-text" size={20} color={Colors.purpleDark} />
+          <View style={[styles.metricCard, { backgroundColor: Colors.lavenderLight }]}>
+            <View style={styles.metricIconWrap}>
+              <Ionicons name="document-text" size={18} color={Colors.ink} />
             </View>
             <Text style={styles.metricVal}>{assignments.length}</Text>
             <Text style={styles.metricLabel}>Assignments</Text>
@@ -97,14 +97,14 @@ export default function TeacherDashboardScreen() {
 
         {/* Quick Action Shortcuts */}
         <View style={styles.quickActionCard}>
-          <Text style={styles.quickActionTitle}>Teacher Quick Actions</Text>
+          <Text style={styles.quickActionTitle}>TEACHER QUICK ACTIONS</Text>
           <View style={styles.quickActionRow}>
             <Pressable
               onPress={() => router.push('/(teacher)/assignments/create')}
               style={styles.quickActionBtn}
             >
-              <View style={[styles.actionIconCircle, { backgroundColor: Colors.primaryLight }]}>
-                <Ionicons name="add-circle" size={24} color={Colors.primaryDark} />
+              <View style={[styles.actionIconCircle, { backgroundColor: Colors.mintLight }]}>
+                <Ionicons name="add-circle" size={22} color={Colors.mintDark} />
               </View>
               <Text style={styles.quickActionText}>Assign Task</Text>
             </Pressable>
@@ -113,8 +113,8 @@ export default function TeacherDashboardScreen() {
               onPress={() => router.push('/(teacher)/availability')}
               style={styles.quickActionBtn}
             >
-              <View style={[styles.actionIconCircle, { backgroundColor: Colors.blueLight }]}>
-                <Ionicons name="time" size={24} color={Colors.blueDark} />
+              <View style={[styles.actionIconCircle, { backgroundColor: Colors.skyLight }]}>
+                <Ionicons name="time" size={22} color={Colors.skyDark} />
               </View>
               <Text style={styles.quickActionText}>Availability</Text>
             </Pressable>
@@ -123,8 +123,8 @@ export default function TeacherDashboardScreen() {
               onPress={() => router.push('/(teacher)/feedback/create')}
               style={styles.quickActionBtn}
             >
-              <View style={[styles.actionIconCircle, { backgroundColor: Colors.purpleLight }]}>
-                <Ionicons name="star" size={24} color={Colors.purpleDark} />
+              <View style={[styles.actionIconCircle, { backgroundColor: Colors.lavenderLight }]}>
+                <Ionicons name="star" size={22} color={Colors.lavenderDark} />
               </View>
               <Text style={styles.quickActionText}>Write Notes</Text>
             </Pressable>
@@ -133,8 +133,8 @@ export default function TeacherDashboardScreen() {
               onPress={() => router.push('/(teacher)/students')}
               style={styles.quickActionBtn}
             >
-              <View style={[styles.actionIconCircle, { backgroundColor: Colors.tealLight }]}>
-                <Ionicons name="people" size={24} color={Colors.tealDark} />
+              <View style={[styles.actionIconCircle, { backgroundColor: Colors.butterLight }]}>
+                <Ionicons name="people" size={22} color={Colors.butterDark} />
               </View>
               <Text style={styles.quickActionText}>Students</Text>
             </Pressable>
@@ -204,11 +204,11 @@ export default function TeacherDashboardScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
   },
   scrollContent: {
     padding: 16,
-    paddingBottom: 40,
+    paddingBottom: 32,
   },
   metricsGrid: {
     flexDirection: 'row',
@@ -218,25 +218,24 @@ const styles = StyleSheet.create({
   },
   metricCard: {
     width: '48%',
-    backgroundColor: '#FFFFFF',
-    borderRadius: Radius.lg,
+    flexGrow: 1,
+    borderRadius: Radius.xl,
     padding: 14,
-    borderWidth: 1.5,
-    borderColor: Colors.border,
     alignItems: 'center',
     ...Shadows.subtle,
   },
   metricIconWrap: {
-    width: 40,
-    height: 40,
+    width: 38,
+    height: 38,
     borderRadius: Radius.full,
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 8,
   },
   metricVal: {
     ...Typography.title,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   metricLabel: {
     ...Typography.small,
@@ -245,17 +244,18 @@ const styles = StyleSheet.create({
   },
   quickActionCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: Radius.xxl,
     padding: 16,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 16,
-    ...Shadows.subtle,
+    ...Shadows.card,
   },
   quickActionTitle: {
-    ...Typography.caption,
+    ...Typography.small,
     fontWeight: '800',
     color: Colors.textMuted,
+    letterSpacing: 0.5,
     marginBottom: 12,
   },
   quickActionRow: {
@@ -267,8 +267,8 @@ const styles = StyleSheet.create({
     width: '23%',
   },
   actionIconCircle: {
-    width: 48,
-    height: 48,
+    width: 46,
+    height: 46,
     borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',
@@ -276,7 +276,7 @@ const styles = StyleSheet.create({
   },
   quickActionText: {
     ...Typography.small,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     fontWeight: '700',
     textAlign: 'center',
   },
@@ -286,7 +286,7 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     ...Typography.title,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   sectionSubtitle: {
     ...Typography.caption,
@@ -295,11 +295,11 @@ const styles = StyleSheet.create({
   },
   activityFeedCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: Radius.xxl,
     padding: 16,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
-    ...Shadows.subtle,
+    ...Shadows.card,
   },
   feedItem: {
     flexDirection: 'row',
@@ -309,14 +309,14 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: Radius.full,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: Colors.lavenderLight,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
   },
   feedTitle: {
     ...Typography.body,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   feedSub: {
     ...Typography.caption,

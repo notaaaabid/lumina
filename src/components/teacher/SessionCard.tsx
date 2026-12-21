@@ -1,7 +1,7 @@
 import React from 'react';
-import { View, Text, StyleSheet, Pressable } from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, Radius, Typography, Shadows, Spacing } from '../../constants/theme';
+import { Colors, Radius, Typography, Shadows } from '../../constants/theme';
 import { TeacherSession } from '../../types';
 import { StatusBadge } from '../common/StatusBadge';
 import { PrimaryButton } from '../common/PrimaryButton';
@@ -24,17 +24,18 @@ export const SessionCard: React.FC<SessionCardProps> = ({
   isTeacherRole = false,
 }) => {
   const { settings } = useAccessibility();
-  const isUpcoming = session.status === 'UPCOMING';
+  const isUpcoming = session.status === 'UPCOMING' || session.status === 'CONFIRMED';
   const isCompleted = session.status === 'COMPLETED';
+  const isCancelled = session.status === 'CANCELLED';
 
   return (
     <View style={styles.card}>
       <View style={styles.headerRow}>
         <StatusBadge
           status={
-            session.status === 'UPCOMING'
+            isUpcoming
               ? 'ACTIVE'
-              : session.status === 'COMPLETED'
+              : isCompleted
               ? 'COMPLETED'
               : 'REJECTED'
           }
@@ -68,7 +69,7 @@ export const SessionCard: React.FC<SessionCardProps> = ({
 
       {session.notes ? (
         <View style={styles.notesBox}>
-          <Ionicons name="bulb-outline" size={14} color={Colors.tealDark} style={{ marginRight: 6 }} />
+          <Ionicons name="bulb-outline" size={14} color={Colors.lavenderDark} style={{ marginRight: 6 }} />
           <Text style={styles.notesText} numberOfLines={2}>
             {session.notes}
           </Text>
@@ -91,21 +92,23 @@ export const SessionCard: React.FC<SessionCardProps> = ({
                 title="Cancel"
                 onPress={onCancel}
                 size="small"
-                style={{ width: 100 }}
+                style={{ width: 96 }}
               />
             ) : null}
           </>
         ) : isCompleted && onViewFeedback ? (
           <PrimaryButton
-            title="View Teacher Feedback"
+            title={session.feedback ? 'View Teacher Feedback' : 'View Session Details'}
             onPress={onViewFeedback}
             size="small"
             variant="purple"
-            icon={<Ionicons name="star" size={16} color="#FFFFFF" />}
+            icon={<Ionicons name="document-text-outline" size={16} color={Colors.ink} />}
           />
         ) : (
           <View style={styles.finishedTag}>
-            <Text style={styles.finishedText}>Session Archived</Text>
+            <Text style={styles.finishedText}>
+              {isCancelled ? 'Session Cancelled' : isCompleted ? 'Session Completed' : 'Session Archived'}
+            </Text>
           </View>
         )}
       </View>
@@ -118,7 +121,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: Radius.xl,
     padding: 16,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 14,
     ...Shadows.card,
@@ -132,14 +135,14 @@ const styles = StyleSheet.create({
   timeTag: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F3F4F6',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: Radius.sm,
+    backgroundColor: Colors.surfaceMuted,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: Radius.full,
   },
   timeTagText: {
     ...Typography.small,
-    color: Colors.textSecondary,
+    color: Colors.ink,
     marginLeft: 4,
   },
   personRow: {
@@ -151,7 +154,7 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: Radius.full,
-    backgroundColor: '#EDF5FF',
+    backgroundColor: Colors.lavenderLight,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
@@ -164,7 +167,7 @@ const styles = StyleSheet.create({
   },
   personName: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   topicText: {
     ...Typography.caption,
@@ -174,14 +177,14 @@ const styles = StyleSheet.create({
   notesBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    backgroundColor: Colors.tealLight,
+    backgroundColor: Colors.lavenderSoft,
     padding: 10,
     borderRadius: Radius.md,
     marginBottom: 14,
   },
   notesText: {
     ...Typography.caption,
-    color: Colors.tealDark,
+    color: Colors.lavenderDark,
     flex: 1,
   },
   actionRow: {

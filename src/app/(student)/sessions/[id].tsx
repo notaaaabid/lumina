@@ -6,24 +6,60 @@ import { Ionicons } from '@expo/vector-icons';
 import { Colors, Radius, Typography, Shadows, Spacing } from '../../../constants/theme';
 import { Header } from '../../../components/navigation/Header';
 import { StatusBadge } from '../../../components/common/StatusBadge';
+import { EmptyState } from '../../../components/common/EmptyState';
 import { PrimaryButton } from '../../../components/common/PrimaryButton';
 import { SecondaryButton } from '../../../components/common/SecondaryButton';
 import { useAccessibility } from '../../../context/AccessibilityContext';
-import { sessionService, INITIAL_SESSIONS } from '../../../services/sessions/sessionService';
+import { sessionService } from '../../../services/sessions/sessionService';
 import { TeacherSession } from '../../../types';
 
 export default function SessionDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const sessionId = id || 'sess_today_01';
+  const sessionId = id || '';
 
-  const [session, setSession] = useState<TeacherSession>(INITIAL_SESSIONS[0]);
+  const [session, setSession] = useState<TeacherSession | null>(null);
+  const [loading, setLoading] = useState(true);
   const { settings } = useAccessibility();
 
   useEffect(() => {
-    sessionService.getSessionById(sessionId).then((s) => {
-      if (s) setSession(s);
-    });
+    if (!sessionId) {
+      setLoading(false);
+      return;
+    }
+    sessionService
+      .getSessionById(sessionId)
+      .then((s) => {
+        setSession(s || null);
+      })
+      .finally(() => setLoading(false));
   }, [sessionId]);
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <Header title="Session Details" showBack />
+        <View style={{ padding: 24, alignItems: 'center' }}>
+          <Text style={styles.subLabel}>Loading session details...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!session) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <Header title="Session Details" showBack />
+        <View style={{ padding: 24 }}>
+          <EmptyState
+            title="Session not found"
+            message="We could not locate this consultation record."
+            actionTitle="Back to My Sessions"
+            onAction={() => router.replace('/(student)/teachers?tab=sessions' as any)}
+          />
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   const feedback = session.feedback;
 
@@ -35,7 +71,16 @@ export default function SessionDetailScreen() {
         {/* Top Summary Card */}
         <View style={styles.card}>
           <View style={styles.headerRow}>
-            <StatusBadge status={session.status === 'UPCOMING' ? 'ACTIVE' : 'COMPLETED'} />
+            <StatusBadge
+              status={
+                session.status === 'UPCOMING' || session.status === 'CONFIRMED'
+                  ? 'ACTIVE'
+                  : session.status === 'COMPLETED'
+                  ? 'COMPLETED'
+                  : 'REJECTED'
+              }
+              customLabel={session.status}
+            />
             <Text style={styles.dateText}>{session.date}</Text>
           </View>
 
@@ -58,7 +103,7 @@ export default function SessionDetailScreen() {
             </View>
           </View>
 
-          {session.status === 'UPCOMING' ? (
+          {session.status === 'UPCOMING' || session.status === 'CONFIRMED' ? (
             <PrimaryButton
               title="JOIN VIDEO CALL NOW"
               onPress={() => router.push(`/(student)/sessions/call/${session.id}` as any)}
@@ -71,7 +116,7 @@ export default function SessionDetailScreen() {
 
         {/* Teacher Feedback Section */}
         {feedback ? (
-          <View style={[styles.card, { borderColor: Colors.purple }]}>
+          <View style={[styles.card, { borderColor: Colors.lavender }]}>
             <View style={styles.feedbackHeader}>
               <Ionicons name="star" size={22} color={Colors.yellowDark} style={{ marginRight: 8 }} />
               <Text style={styles.feedbackTitle}>Teacher Feedback & Notes</Text>
@@ -80,8 +125,8 @@ export default function SessionDetailScreen() {
             <View style={styles.ratingsRow}>
               <View style={styles.ratingCol}>
                 <Text style={styles.ratingLabel}>UNDERSTANDING</Text>
-                <View style={[styles.ratingPill, { backgroundColor: '#E5F9D3' }]}>
-                  <Text style={[styles.ratingPillText, { color: Colors.primaryDark }]}>
+                <View style={[styles.ratingPill, { backgroundColor: Colors.mintLight }]}>
+                  <Text style={[styles.ratingPillText, { color: Colors.mintDark }]}>
                     {feedback.understandingLevel.replace('_', ' ')}
                   </Text>
                 </View>
@@ -89,8 +134,8 @@ export default function SessionDetailScreen() {
 
               <View style={styles.ratingCol}>
                 <Text style={styles.ratingLabel}>DIFFICULTY</Text>
-                <View style={[styles.ratingPill, { backgroundColor: '#EAF6FF' }]}>
-                  <Text style={[styles.ratingPillText, { color: Colors.blueDark }]}>
+                <View style={[styles.ratingPill, { backgroundColor: Colors.lavenderLight }]}>
+                  <Text style={[styles.ratingPillText, { color: Colors.lavenderDark }]}>
                     {feedback.difficultyPerceived}
                   </Text>
                 </View>
@@ -121,7 +166,7 @@ export default function SessionDetailScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
   },
   scrollContent: {
     padding: 16,
@@ -129,9 +174,9 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: Radius.xxl,
     padding: 18,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 16,
     ...Shadows.card,
@@ -149,7 +194,7 @@ const styles = StyleSheet.create({
   },
   topicTitle: {
     ...Typography.title,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 12,
   },
   personRow: {
@@ -161,7 +206,7 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: Radius.full,
-    backgroundColor: '#EDF5FF',
+    backgroundColor: Colors.lavenderLight,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
@@ -171,7 +216,7 @@ const styles = StyleSheet.create({
   },
   teacherName: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   subLabel: {
     ...Typography.caption,
@@ -184,7 +229,7 @@ const styles = StyleSheet.create({
   },
   feedbackTitle: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   ratingsRow: {
     flexDirection: 'row',
@@ -201,8 +246,8 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   ratingPill: {
-    paddingVertical: 6,
-    borderRadius: Radius.sm,
+    paddingVertical: 7,
+    borderRadius: Radius.full,
     alignItems: 'center',
   },
   ratingPillText: {
@@ -217,16 +262,16 @@ const styles = StyleSheet.create({
   },
   notesText: {
     ...Typography.body,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     lineHeight: 22,
     marginBottom: 14,
   },
   recommendedBox: {
-    backgroundColor: '#F8F9FA',
+    backgroundColor: Colors.lavenderSoft,
     padding: 12,
-    borderRadius: Radius.md,
+    borderRadius: Radius.lg,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: Colors.lavenderLight,
   },
   recommendedLabel: {
     ...Typography.small,
@@ -235,16 +280,16 @@ const styles = StyleSheet.create({
   },
   recommendedTopic: {
     ...Typography.caption,
-    fontWeight: '700',
-    color: Colors.primaryDark,
+    fontWeight: '800',
+    color: Colors.lavenderDark,
     marginTop: 2,
   },
   pendingCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: Radius.xxl,
     padding: 24,
     alignItems: 'center',
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
   },
   pendingText: {

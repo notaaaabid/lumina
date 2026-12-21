@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { Colors, Radius, Typography, Shadows, Spacing } from '../../../constants/theme';
+import { router, useFocusEffect } from 'expo-router';
+import { useUser } from '@clerk/expo';
+import { Colors, Radius, Typography, Shadows } from '../../../constants/theme';
 import { Header } from '../../../components/navigation/Header';
 import { Input } from '../../../components/common/Input';
 import { PrimaryButton } from '../../../components/common/PrimaryButton';
@@ -13,24 +13,118 @@ import { useAuth } from '../../../context/AuthContext';
 import { useToast } from '../../../context/ToastContext';
 
 export default function AccountSettingsScreen() {
-  const { user, deleteAccount } = useAuth();
+  const { user: clerkUser } = useUser();
+  const {
+    user,
+    updateUserProfile,
+    updatePassword,
+    refreshSessionFromBackend,
+    deleteAccount,
+    logout,
+  } = useAuth();
   const { showSuccess, showError } = useToast();
 
-  const [name, setName] = useState(user?.name || 'Alex Rivera');
-  const [email] = useState(user?.email || 'alex.learner@lumina.app');
+  const [name, setName] = useState(user?.name || '');
+  const [syncedName, setSyncedName] = useState(user?.name);
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const [showPasswordForm, setShowPasswordForm] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+
   const [deleteModalVisible, setDeleteModalVisible] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  const handleSaveProfile = () => {
-    showSuccess('Account updated!', 'Your profile information has been saved.');
+  // Always reflect latest authenticated user info without an effect loop
+  if (user?.name !== undefined && user.name !== syncedName) {
+    setSyncedName(user.name);
+    setName(user.name);
+  }
+
+  useFocusEffect(
+    useCallback(() => {
+      refreshSessionFromBackend().catch(() => {});
+    }, [refreshSessionFromBackend])
+  );
+
+  const handleSaveProfile = async () => {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setNameError('Please enter your full name');
+      return;
+    }
+
+    setNameError(null);
+    setIsSaving(true);
+    const res = await updateUserProfile({ name: trimmed });
+    setIsSaving(false);
+
+    if (!res.success) {
+      setName(user?.name || '');
+      showError('Update Failed', res.error || 'Could not save your name. Please try again.');
+      return;
+    }
+
+    showSuccess('Account updated!', 'Your updated name is now active everywhere.');
+  };
+
+  const handleUpdatePassword = async () => {
+    setPasswordError(null);
+    if (clerkUser?.passwordEnabled && !currentPassword) {
+      setPasswordError('Please enter your current password');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setPasswordError('New password must be at least 8 characters');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPasswordError('New passwords do not match');
+      return;
+    }
+
+    setIsUpdatingPassword(true);
+    const res = await updatePassword({
+      ...(clerkUser?.passwordEnabled ? { currentPassword } : {}),
+      newPassword,
+    });
+    setIsUpdatingPassword(false);
+
+    if (!res.success) {
+      setPasswordError(res.error || 'Could not update password.');
+      showError('Password Update Failed', res.error || 'Could not update password.');
+      return;
+    }
+
+    setCurrentPassword('');
+    setNewPassword('');
+    setConfirmNewPassword('');
+    setShowPasswordForm(false);
+    showSuccess('Password updated!', 'Your account password has been changed safely.');
+  };
+
+  const handleLogout = async () => {
+    await logout();
+    router.replace('/(auth)/welcome');
   };
 
   const handleConfirmDelete = async () => {
     setIsDeleting(true);
-    await deleteAccount();
+    const res = await deleteAccount();
     setIsDeleting(false);
+
+    if (!res.success) {
+      setDeleteModalVisible(false);
+      showError('Delete Failed', res.error || 'Could not delete your account. Please try again.');
+      return;
+    }
+
     setDeleteModalVisible(false);
-    showSuccess('Account Deleted', 'Your data has been removed safely.');
+    showSuccess('Account Deleted', 'Your account and local learning data have been removed.');
     router.replace('/(auth)/welcome');
   };
 
@@ -45,13 +139,17 @@ export default function AccountSettingsScreen() {
           <Input
             label="Full Name"
             value={name}
-            onChangeText={setName}
+            onChangeText={(text) => {
+              setName(text);
+              if (nameError) setNameError(null);
+            }}
+            error={nameError}
             leadingIcon="person-outline"
           />
 
           <Input
             label="Email Address"
-            value={email}
+            value={user?.email || ''}
             editable={false}
             leadingIcon="mail-outline"
             style={{ color: Colors.textMuted }}
@@ -60,6 +158,8 @@ export default function AccountSettingsScreen() {
           <PrimaryButton
             title="SAVE CHANGES"
             onPress={handleSaveProfile}
+            loading={isSaving}
+            disabled={isSaving}
             size="medium"
             style={{ marginTop: 8 }}
           />
@@ -68,16 +168,87 @@ export default function AccountSettingsScreen() {
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Password & Security</Text>
           <Text style={styles.cardDesc}>
-            Keep your account secure with regular updates.
+            Keep your account secure with regular updates, or sign out of this device.
           </Text>
+
+          {!showPasswordForm ? (
+            <SecondaryButton
+              title={clerkUser?.passwordEnabled ? 'Change Password' : 'Set a Password'}
+              onPress={() => setShowPasswordForm(true)}
+              size="medium"
+            />
+          ) : (
+            <View style={{ marginTop: 4 }}>
+              {clerkUser?.passwordEnabled ? (
+                <Input
+                  label="Current Password"
+                  placeholder="Enter current password"
+                  isPassword
+                  leadingIcon="lock-closed-outline"
+                  value={currentPassword}
+                  onChangeText={(t) => {
+                    setCurrentPassword(t);
+                    if (passwordError) setPasswordError(null);
+                  }}
+                />
+              ) : null}
+
+              <Input
+                label="New Password"
+                placeholder="At least 8 characters"
+                isPassword
+                leadingIcon="key-outline"
+                value={newPassword}
+                onChangeText={(t) => {
+                  setNewPassword(t);
+                  if (passwordError) setPasswordError(null);
+                }}
+              />
+
+              <Input
+                label="Confirm New Password"
+                placeholder="Re-enter new password"
+                isPassword
+                leadingIcon="shield-checkmark-outline"
+                value={confirmNewPassword}
+                onChangeText={(t) => {
+                  setConfirmNewPassword(t);
+                  if (passwordError) setPasswordError(null);
+                }}
+                error={passwordError}
+              />
+
+              <PrimaryButton
+                title="Update Password"
+                onPress={handleUpdatePassword}
+                loading={isUpdatingPassword}
+                disabled={isUpdatingPassword}
+                size="medium"
+                style={{ marginTop: 4 }}
+              />
+              <SecondaryButton
+                title="Cancel"
+                onPress={() => {
+                  setShowPasswordForm(false);
+                  setPasswordError(null);
+                  setCurrentPassword('');
+                  setNewPassword('');
+                  setConfirmNewPassword('');
+                }}
+                size="small"
+                style={{ marginTop: 8 }}
+              />
+            </View>
+          )}
+
           <SecondaryButton
-            title="Change Password"
-            onPress={() => router.push('/(auth)/forgot-password')}
+            title="Log Out"
+            onPress={handleLogout}
             size="medium"
+            style={{ marginTop: 10 }}
           />
         </View>
 
-        {/* Delete Account (Section 63) */}
         <View style={[styles.card, { borderColor: Colors.redLight }]}>
           <Text style={[styles.cardTitle, { color: Colors.redDark }]}>Danger Zone</Text>
           <Text style={styles.cardDesc}>
@@ -93,11 +264,10 @@ export default function AccountSettingsScreen() {
         </View>
       </ScrollView>
 
-      {/* Delete Confirmation Modal */}
       <ConfirmationModal
         visible={deleteModalVisible}
         title="Delete your Lumina account?"
-        message="All your streaks, badges, and learning history will be permanently erased. Are you sure you wish to continue?"
+        message="Your account and all streaks, badges, and learning history on this device will be permanently erased. Are you sure you wish to continue?"
         confirmLabel="Yes, Delete Account"
         cancelLabel="Keep My Account"
         confirmVariant="red"
@@ -114,7 +284,7 @@ export default function AccountSettingsScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
   },
   scrollContent: {
     padding: 16,
@@ -122,16 +292,16 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: Radius.xxl,
     padding: 20,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 16,
     ...Shadows.card,
   },
   cardTitle: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 8,
   },
   cardDesc: {

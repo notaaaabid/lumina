@@ -39,8 +39,8 @@ export default function StudentMessagingScreen() {
     if (!inputText.trim()) return;
     const sent = await messagingService.sendMessage(
       convId,
-      user?.id || 'usr_student_alex_01',
-      user?.name || 'Alex Rivera',
+      user?.id || '',
+      user?.name || 'Learner',
       'STUDENT',
       teacherId || 'tch_sarah_jenkins',
       inputText
@@ -67,7 +67,7 @@ export default function StudentMessagingScreen() {
         >
           {/* Security notice */}
           <View style={styles.securityNotice}>
-            <Ionicons name="lock-closed" size={13} color={Colors.tealDark} style={{ marginRight: 6 }} />
+            <Ionicons name="lock-closed" size={13} color={Colors.lavenderDark} style={{ marginRight: 6 }} />
             <Text style={styles.securityText}>
               Direct educational messages between authorized student & teacher
             </Text>
@@ -136,7 +136,7 @@ export default function StudentMessagingScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
   },
   scrollContent: {
     padding: 16,
@@ -146,7 +146,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: Colors.tealLight,
+    backgroundColor: Colors.lavenderLight,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: Radius.full,
@@ -155,7 +155,7 @@ const styles = StyleSheet.create({
   },
   securityText: {
     ...Typography.small,
-    color: Colors.tealDark,
+    color: Colors.lavenderDark,
     fontSize: 10,
     fontWeight: '700',
   },
@@ -172,17 +172,17 @@ const styles = StyleSheet.create({
   bubble: {
     maxWidth: '80%',
     padding: 14,
-    borderRadius: Radius.lg,
+    borderRadius: Radius.xl,
     ...Shadows.subtle,
   },
   bubbleMe: {
-    backgroundColor: Colors.primary,
-    borderTopRightRadius: 4,
+    backgroundColor: Colors.ink,
+    borderTopRightRadius: 6,
   },
   bubbleOther: {
     backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 4,
-    borderWidth: 1.5,
+    borderTopLeftRadius: 6,
+    borderWidth: 1,
     borderColor: Colors.border,
   },
   msgText: {
@@ -192,7 +192,7 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   msgTextOther: {
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   timeRow: {
     flexDirection: 'row',
@@ -218,7 +218,7 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: Radius.full,
-    backgroundColor: Colors.primary,
+    backgroundColor: Colors.ink,
     alignItems: 'center',
     justifyContent: 'center',
   },

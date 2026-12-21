@@ -79,26 +79,26 @@ export default function TeacherSessionsScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
   },
   scrollContent: {
     padding: 16,
-    paddingBottom: 40,
+    paddingBottom: 32,
   },
   availCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    backgroundColor: Colors.lavenderSoft,
+    borderRadius: Radius.xxl,
     padding: 16,
-    borderWidth: 1.5,
-    borderColor: Colors.border,
+    borderWidth: 1,
+    borderColor: Colors.lavenderLight,
     marginBottom: 20,
     ...Shadows.subtle,
   },
   availTitle: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   availDesc: {
     ...Typography.caption,
@@ -107,7 +107,7 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     ...Typography.title,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 12,
   },
 });

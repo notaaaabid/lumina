@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -6,350 +6,1031 @@ import {
   ScrollView,
   Pressable,
   RefreshControl,
+  useWindowDimensions,
+  Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, Radius, Typography, Shadows, Spacing } from '../../../constants/theme';
-import { Header } from '../../../components/navigation/Header';
-import { XPIndicator } from '../../../components/learning/XPIndicator';
-import { StreakCard } from '../../../components/learning/StreakCard';
+import { Colors, Radius, Typography, Shadows } from '../../../constants/theme';
+import { ProgressBar } from '../../../components/learning/ProgressBar';
 import { StatusBadge } from '../../../components/common/StatusBadge';
-import { SessionCard } from '../../../components/teacher/SessionCard';
-import { PrimaryButton } from '../../../components/common/PrimaryButton';
-import { ConfirmationModal } from '../../../components/common/ConfirmationModal';
+import { SkeletonLoader } from '../../../components/common/SkeletonLoader';
+import { ErrorState } from '../../../components/common/ErrorState';
+import { HighlightText } from '../../../components/common/HighlightText';
+import { HomeHeader } from '../../../components/home/HomeHeader';
+import {
+  ContinueLearningCard,
+  ContinueLearningItem,
+} from '../../../components/home/ContinueLearningCard';
+import {
+  SubjectIllustration,
+  SUBJECT_VISUALS,
+} from '../../../components/home/SubjectIllustration';
 import { useAuth } from '../../../context/AuthContext';
 import { useAccessibility } from '../../../context/AccessibilityContext';
-import { useToast } from '../../../context/ToastContext';
+import { useNotifications } from '../../../context/NotificationContext';
 import {
   learningService,
   INITIAL_SUBJECTS,
-  INITIAL_ACHIEVEMENTS,
+  getEffectiveStreakCount,
 } from '../../../services/learning/learningService';
-import { sessionService } from '../../../services/sessions/sessionService';
+import { sessionService, isSessionUpcomingConfirmed } from '../../../services/sessions/sessionService';
 import { assignmentService } from '../../../services/assignments/assignmentService';
-import { teacherService, TeacherListItem } from '../../../services/teachers/teacherService';
+import {
+  teacherService,
+  TeacherListItem,
+  isTeacherActive,
+} from '../../../services/teachers/teacherService';
 import {
   Subject,
+  SubjectId,
+  ActiveLessonProgress,
   TeacherSession,
-  AIRecommendation,
   StudentAssignment,
-  Achievement,
 } from '../../../types';
 
+type CategoryFilterId = 'for_you' | 'my_learning' | SubjectId;
+
+const CATEGORY_FILTERS: { id: CategoryFilterId; label: string }[] = [
+  { id: 'for_you', label: 'For You' },
+  { id: 'my_learning', label: 'My Learning' },
+  { id: 'math', label: 'Mathematics' },
+  { id: 'english', label: 'English' },
+  { id: 'general', label: 'General Knowledge' },
+  { id: 'lifeskills', label: 'Life Skills' },
+];
+
+const SUBJECT_SHORT_LABELS: Record<SubjectId, string> = {
+  math: 'Math',
+  english: 'English',
+  general: 'General',
+  lifeskills: 'Life Skills',
+};
+
+const SUBJECT_CARD_TINTS: Record<SubjectId, string> = {
+  math: Colors.skyLight,
+  english: Colors.lavenderLight,
+  general: Colors.butterLight,
+  lifeskills: Colors.peachLight,
+};
+
+const TEACHER_CARD_TINTS = [Colors.lavenderLight, Colors.butterLight, Colors.mintLight];
+
 export default function StudentHomeScreen() {
-  const { user, studentProfile } = useAuth();
+  const { user, studentProfile, refreshSessionFromBackend } = useAuth();
   const { settings } = useAccessibility();
-  const { showInfo } = useToast();
+  const { refresh: refreshNotifications } = useNotifications();
+  const { width: windowWidth } = useWindowDimensions();
 
+  const [loading, setLoading] = useState(true);
+  const [hasError, setHasError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [subjects, setSubjects] = useState<Subject[]>(INITIAL_SUBJECTS);
-  const [upcomingSession, setUpcomingSession] = useState<TeacherSession | null>(null);
-  const [recommendations, setRecommendations] = useState<AIRecommendation[]>([]);
-  const [assignments, setAssignments] = useState<StudentAssignment[]>([]);
-  const [recentAchievement, setRecentAchievement] = useState<Achievement | null>(INITIAL_ACHIEVEMENTS[0]);
-  const [featuredTeachers, setFeaturedTeachers] = useState<TeacherListItem[]>([]);
-  const [whyThisModalVisible, setWhyThisModalVisible] = useState(false);
+  const [selectedCategory, setSelectedCategory] = useState<CategoryFilterId>('for_you');
 
-  const loadData = async () => {
-    try {
-      const [subs, sessions, recs, asgs, achs, teachers] = await Promise.all([
-        learningService.getSubjects(),
-        sessionService.getSessions('UPCOMING'),
-        learningService.getRecommendations(),
-        assignmentService.getAssignments(user?.id),
-        learningService.getAchievements(),
-        teacherService.getTeachers(),
-      ]);
-      setSubjects(subs);
-      setUpcomingSession(sessions[0] || null);
-      setRecommendations(recs);
-      setAssignments(asgs);
-      setRecentAchievement(achs.find((a) => a.unlocked) || achs[0]);
-      setFeaturedTeachers(teachers.slice(0, 2));
-    } catch {
-      // Graceful fallback
-    }
-  };
+  const [subjects, setSubjects] = useState<Subject[]>(INITIAL_SUBJECTS);
+  const [activeLessons, setActiveLessons] = useState<ActiveLessonProgress[]>([]);
+  const [rewards, setRewards] = useState({
+    totalXP: studentProfile?.totalXP ?? 0,
+    streakCount: getEffectiveStreakCount(
+      studentProfile?.streakCount ?? 0,
+      studentProfile?.lastActivityDate,
+      studentProfile?.timezone
+    ),
+  });
+  const [upcomingSessions, setUpcomingSessions] = useState<TeacherSession[]>([]);
+  const [assignments, setAssignments] = useState<StudentAssignment[]>([]);
+  const [teachers, setTeachers] = useState<TeacherListItem[]>([]);
+  const [appointedTeachers, setAppointedTeachers] = useState<TeacherListItem[]>([]);
 
   useEffect(() => {
-    loadData();
-  }, [user?.id]);
+    setRewards({
+      totalXP: studentProfile?.totalXP ?? 0,
+      streakCount: getEffectiveStreakCount(
+        studentProfile?.streakCount ?? 0,
+        studentProfile?.lastActivityDate,
+        studentProfile?.timezone
+      ),
+    });
+  }, [
+    studentProfile?.totalXP,
+    studentProfile?.streakCount,
+    studentProfile?.lastActivityDate,
+    studentProfile?.timezone,
+  ]);
+
+  useEffect(() => {
+    if (user?.role === 'STUDENT' && studentProfile?.onboardingAssessmentCompleted === false) {
+      router.replace('/(student)/assessment');
+    }
+  }, [user?.role, studentProfile?.onboardingAssessmentCompleted]);
+
+  const loadData = useCallback(
+    async (isInitial = false) => {
+      if (isInitial) setLoading(true);
+      setHasError(false);
+
+      try {
+        if (user?.id && user.role === 'STUDENT') {
+          await learningService.recordQualifyingAppOpen(user.id);
+        }
+        const [subs, activeProgress, rewardsSummary, sessions, asgs, teacherList, appointedList] =
+          await Promise.all([
+            learningService.getSubjects(user?.id),
+            learningService.getActiveLessonProgress(user?.id),
+            learningService.getStudentRewardsSummary(user?.id),
+            sessionService.getSessions('UPCOMING', user?.id),
+            user?.id ? assignmentService.getAssignments(user.id) : Promise.resolve([]),
+            teacherService.getTeachers({ activeOnly: true }),
+            teacherService.getAppointedTeachers(user?.id, studentProfile?.assignedTeacherIds),
+          ]);
+
+        setSubjects(subs);
+        setActiveLessons(activeProgress);
+        setRewards({
+          totalXP: rewardsSummary.totalXP,
+          streakCount: rewardsSummary.streakCount,
+        });
+        setUpcomingSessions(sessions.filter((s) => isSessionUpcomingConfirmed(s.status)));
+        setAssignments(asgs);
+        setTeachers(teacherList.filter((t) => isTeacherActive(t)));
+        setAppointedTeachers(appointedList);
+      } catch {
+        setHasError(true);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [user?.id, studentProfile?.assignedTeacherIds]
+  );
+
+  useEffect(() => {
+    loadData(true);
+  }, [loadData]);
+
+  useFocusEffect(
+    useCallback(() => {
+      refreshSessionFromBackend().catch(() => {});
+      loadData(false);
+      refreshNotifications().catch(() => {});
+    }, [loadData, refreshNotifications, refreshSessionFromBackend])
+  );
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadData();
+    await Promise.all([loadData(false), refreshNotifications().catch(() => {})]);
     setRefreshing(false);
   };
 
-  const firstName = user?.name ? user.name.split(' ')[0] : 'Learner';
-  const activeRec = recommendations[0] || null;
-  const pendingAssignment = assignments.find((a) => a.status === 'ASSIGNED' || a.status === 'IN_PROGRESS') || assignments[0];
+  const handleSelectCategory = (id: CategoryFilterId) => {
+    setSelectedCategory(id);
+  };
+
+  const isSubjectFilter =
+    selectedCategory === 'math' ||
+    selectedCategory === 'english' ||
+    selectedCategory === 'general' ||
+    selectedCategory === 'lifeskills';
+
+  // Only show Continue Learning when the student has genuinely started an unfinished lesson/subject
+  const continueLearningItems = useMemo<ContinueLearningItem[]>(() => {
+    if (activeLessons.length === 0) return [];
+
+    const mapped: ContinueLearningItem[] = activeLessons.map((prog) => {
+      const sub = subjects.find((s) => s.id === prog.subjectId);
+      const visual = SUBJECT_VISUALS[prog.subjectId] || SUBJECT_VISUALS.math;
+      const lvlLabel = prog.level
+        ? `${prog.level.charAt(0) + prog.level.slice(1).toLowerCase()} Level`
+        : sub
+          ? `Level ${sub.currentLevel}`
+          : 'In Progress';
+      return {
+        id: `${prog.subjectId}:${prog.lessonId}`,
+        lessonId: prog.lessonId,
+        subjectId: prog.subjectId,
+        subjectLabel: visual.shortName,
+        levelLabel: lvlLabel,
+        title: prog.title,
+        description: prog.description || "Let's continue where you stopped.",
+        progressPercent: prog.progressPercent,
+      };
+    });
+
+    if (isSubjectFilter) {
+      return mapped.filter((item) => item.subjectId === selectedCategory);
+    }
+
+    return mapped;
+  }, [activeLessons, subjects, selectedCategory, isSubjectFilter]);
+
+  const displayedSubjects = useMemo(() => {
+    if (selectedCategory === 'my_learning') {
+      const startedSubjects = new Set(activeLessons.map((a) => a.subjectId));
+      const active = subjects.filter((s) => startedSubjects.has(s.id));
+      return active.length > 0 ? active : subjects;
+    }
+    return subjects;
+  }, [subjects, selectedCategory, activeLessons]);
+
+  const filteredTeachers = useMemo(() => {
+    const activeOnly = teachers.filter((t) => isTeacherActive(t));
+    if (isSubjectFilter) {
+      const matching = activeOnly.filter((t) => t.subjects.includes(selectedCategory));
+      return (matching.length > 0 ? matching : activeOnly).slice(0, 4);
+    }
+    return activeOnly.slice(0, 4);
+  }, [teachers, selectedCategory, isSubjectFilter]);
+
+  const relevantAssignments = useMemo(() => {
+    if (assignments.length === 0) return [];
+    const activeFirst = [
+      ...assignments.filter(
+        (a) => a.status === 'IN_PROGRESS' || a.status === 'ASSIGNED' || a.status === 'OVERDUE'
+      ),
+      ...assignments.filter(
+        (a) => a.status === 'SUBMITTED' || a.status === 'REVIEWED' || a.status === 'COMPLETED'
+      ),
+    ];
+    if (isSubjectFilter) {
+      return activeFirst.filter((a) => a.subjectId === selectedCategory);
+    }
+    return activeFirst;
+  }, [assignments, selectedCategory, isSubjectFilter]);
+
+  const featuredAssignment = relevantAssignments[0] || null;
+
+  const continueCardWidth =
+    continueLearningItems.length <= 1
+      ? windowWidth - 32
+      : Math.min(windowWidth - 52, 340);
+
+  const teacherCardWidth = Math.max(182, Math.min(220, Math.round(windowWidth * 0.5)));
+
+  const levelLabel = studentProfile?.learningLevel
+    ? studentProfile.learningLevel.charAt(0) + studentProfile.learningLevel.slice(1).toLowerCase()
+    : 'Intermediate';
+
+  const bgPage = settings.highContrast ? Colors.highContrast.background : Colors.background;
+  const textPrimary = settings.highContrast ? Colors.highContrast.textPrimary : Colors.ink;
+  const textSecondary = settings.highContrast
+    ? Colors.highContrast.textSecondary
+    : Colors.textSecondary;
+  const cardBorder = settings.highContrast ? Colors.highContrast.border : Colors.border;
+
+  const displayedStreak = rewards.streakCount;
+  const displayedXP = rewards.totalXP;
+
+  if (loading && subjects.length === 0) {
+    return (
+      <SafeAreaView style={[styles.container, { backgroundColor: bgPage }]} edges={['top']}>
+        <HomeHeader
+          studentName={user?.name}
+          avatar={user?.avatar}
+          subtitle={`Student • ${levelLabel}`}
+        />
+        <View style={styles.skeletonWrap}>
+          <SkeletonLoader height={42} width="72%" borderRadius={Radius.md} />
+          <View style={styles.skeletonRow}>
+            <SkeletonLoader height={78} width="48%" borderRadius={Radius.xl} />
+            <SkeletonLoader height={78} width="48%" borderRadius={Radius.xl} />
+          </View>
+          <SkeletonLoader height={36} borderRadius={Radius.full} style={{ marginTop: 12 }} />
+          <SkeletonLoader height={150} borderRadius={Radius.xxl} style={{ marginTop: 16 }} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (hasError && subjects.length === 0) {
+    return (
+      <SafeAreaView style={[styles.container, { backgroundColor: bgPage }]} edges={['top']}>
+        <HomeHeader
+          studentName={user?.name}
+          avatar={user?.avatar}
+          subtitle={`Student • ${levelLabel}`}
+        />
+        <ErrorState onRetry={() => loadData(true)} />
+      </SafeAreaView>
+    );
+  }
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
-      <Header
-        title={`Hello, ${firstName} 👋`}
-        subtitle="Learn at your own pace today"
-        showNotificationBell
+    <SafeAreaView style={[styles.container, { backgroundColor: bgPage }]} edges={['top']}>
+      {/* Top User Strip */}
+      <HomeHeader
+        studentName={user?.name}
+        avatar={user?.avatar}
+        subtitle={`Student • ${levelLabel}`}
       />
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.ink} />
         }
       >
-        {/* ================= 1. PROGRESS SUMMARY STRIP ================= */}
-        <View style={styles.statsBar}>
-          <StreakCard streakDays={studentProfile?.streakCount || 5} style={{ flex: 1, marginRight: 8 }} />
-          <XPIndicator xp={studentProfile?.totalXP || 420} style={{ flex: 1, marginLeft: 8 }} />
-        </View>
-
-        {/* ================= 2. CONTINUE LEARNING HERO ================= */}
-        <View style={styles.continueCard}>
-          <View style={styles.continueTop}>
-            <View style={styles.continuePill}>
-              <Ionicons name="play-circle" size={14} color="#FFFFFF" style={{ marginRight: 4 }} />
-              <Text style={styles.continuePillText}>CONTINUE LEARNING</Text>
-            </View>
-            <Text style={styles.continueSubject}>Mathematics • Level 2</Text>
-          </View>
-
-          <Text
-            style={[
-              styles.continueTitle,
-              { fontSize: Typography.heading.fontSize * settings.textScaleMultiplier },
-            ]}
-          >
-            Visual Addition Patterns
-          </Text>
-
-          <Text style={styles.continueDesc}>
-            Count and combine colorful blocks step-by-step with zero pressure.
-          </Text>
-
-          <PrimaryButton
-            title="START LESSON (7 MINS)"
-            onPress={() => router.push('/(student)/lesson/lesson_math_2')}
-            variant="primary"
-            size="large"
-            style={{ marginTop: 14 }}
+        {/* Ready to Learn Headline */}
+        <View style={styles.headlineWrap}>
+          <HighlightText
+            prefix="Ready to "
+            highlight="learn"
+            suffix=" today?"
+            highlightColor={Colors.lavender}
+            fontSize={30}
           />
         </View>
 
-        {/* ================= 3. TODAY'S RECOMMENDED LESSON ================= */}
-        {activeRec && !settings.simpleInterface && (
-          <View style={styles.recCard}>
-            <View style={styles.recHeader}>
-              <View style={styles.recTag}>
-                <Ionicons name="sparkles" size={15} color={Colors.tealDark} style={{ marginRight: 6 }} />
-                <Text style={styles.recTagText}>RECOMMENDED FOR YOU</Text>
-              </View>
-              <Pressable
-                onPress={() => setWhyThisModalVisible(true)}
-                accessibilityRole="button"
-                accessibilityLabel="Why was this recommended?"
-              >
-                <Text style={styles.whyThisText}>Why this? 💡</Text>
-              </Pressable>
+        {/* Daily Streak & Total XP Cards — Placed directly below Ready to Learn */}
+        <View style={styles.statsCardsRow}>
+          <Pressable
+            onPress={() => router.push('/(student)/progress')}
+            accessibilityRole="button"
+            accessibilityLabel={`Daily Streak: ${displayedStreak} ${displayedStreak === 1 ? 'Day' : 'Days'}`}
+            style={({ pressed }) => [
+              styles.statCard,
+              {
+                backgroundColor: settings.highContrast ? '#FFFFFF' : Colors.butterLight,
+                borderColor: settings.highContrast ? Colors.highContrast.border : Colors.butter,
+                opacity: pressed ? 0.94 : 1,
+              },
+            ]}
+          >
+            <View style={styles.statIconBadge}>
+              <Text style={styles.statEmoji}>🔥</Text>
             </View>
-
-            <Text style={styles.recTitle}>{activeRec.activityTitle}</Text>
-            <Text style={styles.recReason} numberOfLines={2}>
-              {activeRec.reason}
-            </Text>
-
-            <View style={styles.recActionRow}>
-              <PrimaryButton
-                title="START ACTIVITY"
-                onPress={() => router.push(`/(student)/lesson/${activeRec.lessonId}` as any)}
-                variant="blue"
-                size="small"
-                style={{ flex: 1, marginRight: 8 }}
-              />
-              <Pressable
-                onPress={() => router.push('/(student)/ai/assistant')}
-                style={styles.askAiBtn}
-                accessibilityRole="button"
-                accessibilityLabel="Ask AI Companion"
+            <View style={styles.statTextCol}>
+              <Text
+                style={[
+                  styles.statLabel,
+                  {
+                    color: textSecondary,
+                    fontSize: Math.round(12 * settings.textScaleMultiplier),
+                  },
+                ]}
+                numberOfLines={1}
               >
-                <Ionicons name="chatbubble-ellipses" size={18} color={Colors.tealDark} />
-                <Text style={styles.askAiText}>Ask AI</Text>
-              </Pressable>
-            </View>
-          </View>
-        )}
-
-        {/* ================= 4. UPCOMING ASSIGNMENT ================= */}
-        {pendingAssignment && (
-          <View style={styles.sectionWrap}>
-            <View style={styles.sectionHeaderRow}>
-              <View>
-                <Text
-                  style={[
-                    styles.sectionTitle,
-                    { fontSize: Typography.heading.fontSize * 0.9 * settings.textScaleMultiplier },
-                  ]}
-                >
-                  Upcoming Assignment 📋
-                </Text>
-                <Text style={styles.sectionSubtitle}>Assigned by your teacher</Text>
-              </View>
-              <Pressable
-                onPress={() => router.push('/(student)/assignments')}
-                accessibilityRole="button"
-                accessibilityLabel="View all assignments"
-              >
-                <Text style={styles.viewAllText}>View All ({assignments.length})</Text>
-              </Pressable>
-            </View>
-
-            <Pressable
-              onPress={() => router.push(`/(student)/assignments/${pendingAssignment.id}` as any)}
-              style={styles.asgPreviewCard}
-            >
-              <View style={styles.asgTopRow}>
-                <StatusBadge status={pendingAssignment.status} />
-                <View style={styles.xpPill}>
-                  <Ionicons name="flash" size={12} color="#B58300" />
-                  <Text style={styles.xpPillText}>+{pendingAssignment.xpReward} XP</Text>
-                </View>
-              </View>
-
-              <Text style={styles.asgTitle}>{pendingAssignment.title}</Text>
-              <Text style={styles.asgDesc} numberOfLines={2}>
-                {pendingAssignment.description}
+                Daily Streak
               </Text>
-
-              <View style={styles.asgFooter}>
-                <Text style={styles.asgMeta}>From {pendingAssignment.teacherName}</Text>
-                <Text style={styles.asgDue}>Due: {pendingAssignment.dueDate}</Text>
-              </View>
-            </Pressable>
-          </View>
-        )}
-
-        {/* ================= 5. UPCOMING TEACHER SESSION ================= */}
-        {upcomingSession && (
-          <View style={styles.sectionWrap}>
-            <View style={styles.sectionHeaderRow}>
-              <View>
-                <Text
-                  style={[
-                    styles.sectionTitle,
-                    { fontSize: Typography.heading.fontSize * 0.9 * settings.textScaleMultiplier },
-                  ]}
-                >
-                  Upcoming Session 👩‍🏫
-                </Text>
-                <Text style={styles.sectionSubtitle}>1-on-1 sensory-safe consultation</Text>
-              </View>
-            </View>
-
-            <SessionCard
-              session={upcomingSession}
-              onJoin={() => router.push(`/(student)/sessions/call/${upcomingSession.id}` as any)}
-              onCancel={() => {
-                showInfo('Session management', 'You can view sessions in your Teacher consultations.');
-                router.push('/(student)/teachers');
-              }}
-            />
-          </View>
-        )}
-
-        {/* ================= 6. TEACHER DISCOVERY SHORTCUT ================= */}
-        <View style={styles.teacherDiscoveryCard}>
-          <View style={styles.teacherDiscTop}>
-            <View style={styles.teacherIconCircle}>
-              <Ionicons name="people" size={24} color="#FFFFFF" />
-            </View>
-            <View style={{ flex: 1, marginLeft: 12 }}>
-              <Text style={styles.teacherDiscTitle}>Find a Verified Teacher</Text>
-              <Text style={styles.teacherDiscSub}>
-                Book patient 1-on-1 consultations with neurodiversity & special education specialists.
+              <Text
+                style={[
+                  styles.statValue,
+                  {
+                    color: textPrimary,
+                    fontSize: Math.round(18 * settings.textScaleMultiplier),
+                  },
+                ]}
+                numberOfLines={1}
+              >
+                {displayedStreak} {displayedStreak === 1 ? 'Day' : 'Days'}
               </Text>
             </View>
-          </View>
-
-          {featuredTeachers.length > 0 && (
-            <View style={styles.teacherAvatarsRow}>
-              {featuredTeachers.map((t) => (
-                <View key={t.id} style={styles.teacherMiniChip}>
-                  <Text style={{ fontSize: 18, marginRight: 6 }}>{t.avatar}</Text>
-                  <Text style={styles.teacherMiniName} numberOfLines={1}>
-                    {t.name.split(',')[0]}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          )}
+          </Pressable>
 
           <Pressable
-            onPress={() => router.push('/(student)/teachers')}
-            style={styles.exploreTeachersBtn}
+            onPress={() => router.push('/(student)/progress')}
             accessibilityRole="button"
-            accessibilityLabel="Explore verified teachers"
+            accessibilityLabel={`Total XP: ${displayedXP.toLocaleString()} XP`}
+            style={({ pressed }) => [
+              styles.statCard,
+              {
+                backgroundColor: settings.highContrast ? '#FFFFFF' : Colors.lavenderLight,
+                borderColor: settings.highContrast ? Colors.highContrast.border : Colors.lavender,
+                opacity: pressed ? 0.94 : 1,
+              },
+            ]}
           >
-            <Text style={styles.exploreTeachersText}>EXPLORE EDUCATORS & BOOK →</Text>
+            <View style={styles.statIconBadge}>
+              <Text style={styles.statEmoji}>⭐</Text>
+            </View>
+            <View style={styles.statTextCol}>
+              <Text
+                style={[
+                  styles.statLabel,
+                  {
+                    color: textSecondary,
+                    fontSize: Math.round(12 * settings.textScaleMultiplier),
+                  },
+                ]}
+                numberOfLines={1}
+              >
+                Total XP
+              </Text>
+              <Text
+                style={[
+                  styles.statValue,
+                  {
+                    color: textPrimary,
+                    fontSize: Math.round(18 * settings.textScaleMultiplier),
+                  },
+                ]}
+                numberOfLines={1}
+              >
+                {displayedXP.toLocaleString()} XP
+              </Text>
+            </View>
           </Pressable>
         </View>
 
-        {/* ================= 7. CONTEXTUAL AI ASSISTANT ================= */}
-        <Pressable
-          onPress={() => router.push('/(student)/ai/assistant')}
-          style={styles.aiHelperBar}
-          accessibilityRole="button"
-          accessibilityLabel="Open Lumina AI Learning Companion"
+        {/* Category Filter Pills */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.categoryScroll}
         >
-          <View style={styles.aiIconCircle}>
-            <Ionicons name="sparkles" size={22} color="#FFFFFF" />
-          </View>
-          <View style={{ flex: 1, marginLeft: 12 }}>
-            <Text style={styles.aiBarTitle}>Need help understanding something?</Text>
-            <Text style={styles.aiBarSub}>Lumina AI explains concepts step-by-step with zero judgment</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={20} color={Colors.textMuted} />
-        </Pressable>
+          {CATEGORY_FILTERS.map((cat) => {
+            const isSelected = selectedCategory === cat.id;
+            return (
+              <Pressable
+                key={cat.id}
+                onPress={() => handleSelectCategory(cat.id)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isSelected }}
+                accessibilityLabel={`Filter by ${cat.label}`}
+                style={[
+                  styles.categoryChip,
+                  isSelected
+                    ? { backgroundColor: Colors.ink, borderColor: Colors.ink }
+                    : { backgroundColor: '#FFFFFF', borderColor: cardBorder },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.categoryChipText,
+                    {
+                      color: isSelected ? '#FFFFFF' : textPrimary,
+                      fontSize: Math.round(13 * settings.textScaleMultiplier),
+                    },
+                  ]}
+                >
+                  {cat.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
 
-        {/* ================= 8. RECENT ACHIEVEMENT ================= */}
-        {recentAchievement && (
-          <Pressable
-            onPress={() => router.push('/(student)/progress')}
-            style={styles.achievementCard}
-            accessibilityRole="button"
-            accessibilityLabel="View achievements in Progress tab"
-          >
-            <View style={styles.achieveIconBox}>
-              <Text style={{ fontSize: 32 }}>{recentAchievement.icon}</Text>
+        {/* Continue Learning — Rendered ONLY when student has active unfinished learning */}
+        {continueLearningItems.length > 0 ? (
+          <View style={styles.sectionBlock}>
+            <View style={styles.sectionHeaderRow}>
+              <Text
+                style={[
+                  styles.sectionTitle,
+                  {
+                    color: textPrimary,
+                    fontSize: Math.round(Typography.title.fontSize * settings.textScaleMultiplier),
+                  },
+                ]}
+              >
+                Continue Learning
+              </Text>
+              <Pressable
+                onPress={() => router.push('/(student)/learn')}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="View all lessons in Learn tab"
+                style={styles.viewAllBtn}
+              >
+                <Text style={[styles.viewAllText, { color: textSecondary }]}>See all</Text>
+              </Pressable>
             </View>
-            <View style={{ flex: 1, marginLeft: 14 }}>
-              <View style={styles.achieveHeaderRow}>
-                <Text style={styles.achieveBadgeTag}>RECENT ACHIEVEMENT 🏆</Text>
-                <Text style={styles.viewProgressLink}>Progress →</Text>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              decelerationRate="fast"
+              snapToInterval={
+                !settings.reducedAnimation && continueLearningItems.length > 1
+                  ? continueCardWidth + 12
+                  : undefined
+              }
+              contentContainerStyle={styles.horizontalListContent}
+            >
+              {continueLearningItems.map((item) => (
+                <ContinueLearningCard
+                  key={item.id}
+                  item={item}
+                  onPress={() => router.push(`/(student)/lesson/${item.lessonId}` as any)}
+                  style={{ width: continueCardWidth }}
+                />
+              ))}
+            </ScrollView>
+          </View>
+        ) : null}
+
+        {/* Explore Your Subjects */}
+        <View style={styles.sectionBlock}>
+          <View style={styles.sectionHeaderRow}>
+            <Text
+              style={[
+                styles.sectionTitle,
+                {
+                  color: textPrimary,
+                  fontSize: Math.round(Typography.title.fontSize * settings.textScaleMultiplier),
+                },
+              ]}
+            >
+              Explore Your Subjects
+            </Text>
+            <Pressable
+              onPress={() => router.push('/(student)/learn')}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="See all subjects in Learn tab"
+              style={styles.viewAllBtn}
+            >
+              <Text style={[styles.viewAllText, { color: textSecondary }]}>See all</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.subjectsGrid}>
+            {displayedSubjects.map((sub) => {
+              const visual = SUBJECT_VISUALS[sub.id] || SUBJECT_VISUALS.math;
+              const isHighlighted = selectedCategory === sub.id;
+              const tileBg = settings.highContrast ? '#FFFFFF' : SUBJECT_CARD_TINTS[sub.id];
+
+              return (
+                <Pressable
+                  key={sub.id}
+                  onPress={async () => {
+                    await learningService.recordSubjectOpened(user?.id, sub.id);
+                    router.push({
+                      pathname: '/(student)/learn',
+                      params: { subject: sub.id },
+                    } as any);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${visual.shortName}. ${sub.progressPercent}% completed. ${sub.recommendedTopic}. Tap to open subject.`}
+                  style={({ pressed }) => [
+                    styles.subjectGridCard,
+                    {
+                      backgroundColor: tileBg,
+                      borderColor: isHighlighted ? Colors.ink : 'rgba(20,20,24,0.06)',
+                      borderWidth: isHighlighted ? 2 : 1,
+                      opacity: pressed ? 0.94 : 1,
+                    },
+                  ]}
+                >
+                  <View style={styles.subjectCardTop}>
+                    <SubjectIllustration subjectId={sub.id} size="compact" />
+                    <View style={styles.arrowCircleDark}>
+                      <Ionicons
+                        name="arrow-up"
+                        size={14}
+                        color="#FFFFFF"
+                        style={{ transform: [{ rotate: '45deg' }] }}
+                      />
+                    </View>
+                  </View>
+
+                  <Text
+                    style={[
+                      styles.subjectGridTitle,
+                      {
+                        color: textPrimary,
+                        fontSize: Math.round(14 * settings.textScaleMultiplier),
+                      },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {visual.shortName}
+                  </Text>
+
+                  <View style={styles.subjectMetricRow}>
+                    <Text style={[styles.subjectBigNumber, { color: textPrimary }]}>
+                      {sub.progressPercent}%
+                    </Text>
+                    <Text style={[styles.subjectMetricSub, { color: textSecondary }]}>
+                      {sub.completedLessons}/{sub.totalLessons}
+                    </Text>
+                  </View>
+
+                  <ProgressBar
+                    progressPercent={sub.progressPercent}
+                    color={Colors.ink}
+                    height={5}
+                    style={{ marginTop: 8 }}
+                  />
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* Upcoming Confirmed Sessions — Completely hidden when student has 0 confirmed bookings */}
+        {upcomingSessions.length > 0 ? (
+          <View style={styles.sectionBlock}>
+            <View style={styles.sectionHeaderRow}>
+              <Text
+                style={[
+                  styles.sectionTitle,
+                  {
+                    color: textPrimary,
+                    fontSize: Math.round(Typography.title.fontSize * settings.textScaleMultiplier),
+                  },
+                ]}
+              >
+                Upcoming
+              </Text>
+              <Pressable
+                onPress={() => router.push('/(student)/teachers?tab=sessions' as any)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="See all upcoming sessions"
+                style={styles.viewAllBtn}
+              >
+                <Text style={[styles.viewAllText, { color: textSecondary }]}>See All</Text>
+              </Pressable>
+            </View>
+
+            {upcomingSessions.slice(0, 2).map((sess) => (
+              <Pressable
+                key={sess.id}
+                onPress={() => router.push(`/(student)/sessions/call/${sess.id}` as any)}
+                accessibilityRole="button"
+                accessibilityLabel={`Upcoming session with ${sess.teacherName}, ${sess.date}. Tap to join.`}
+                style={styles.upcomingSessionBanner}
+              >
+                <View style={styles.upcomingSessionAvatar}>
+                  <Text style={{ fontSize: 20 }}>{sess.teacherAvatar}</Text>
+                </View>
+                <View style={{ flex: 1, marginHorizontal: 10 }}>
+                  <Text style={styles.upcomingLabel}>UPCOMING 1-ON-1 • {sess.date}</Text>
+                  <Text style={[styles.upcomingTitle, { color: textPrimary }]} numberOfLines={1}>
+                    {sess.teacherName}
+                  </Text>
+                </View>
+                <View style={styles.joinPill}>
+                  <Text style={styles.joinPillText}>Join</Text>
+                </View>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+
+        {/* Appointed Teacher Container — Rendered ONLY when student has an appointed teacher */}
+        {appointedTeachers.length > 0 ? (
+          <View style={styles.sectionBlock}>
+            <View style={styles.sectionHeaderRow}>
+              <Text
+                style={[
+                  styles.sectionTitle,
+                  {
+                    color: textPrimary,
+                    fontSize: Math.round(Typography.title.fontSize * settings.textScaleMultiplier),
+                  },
+                ]}
+              >
+                {appointedTeachers.length === 1 ? 'Your Appointed Teacher' : 'Your Appointed Teachers'}
+              </Text>
+            </View>
+
+            <View style={{ paddingHorizontal: 16, gap: 10 }}>
+              {appointedTeachers.map((teacher) => {
+                const isImg =
+                  teacher.avatar.startsWith('http://') ||
+                  teacher.avatar.startsWith('https://') ||
+                  teacher.avatar.startsWith('data:') ||
+                  teacher.avatar.startsWith('/');
+                const subjectNames = teacher.subjects
+                  .map((s) => SUBJECT_SHORT_LABELS[s] || s)
+                  .join(' • ');
+
+                return (
+                  <Pressable
+                    key={teacher.id}
+                    onPress={() => router.push(`/(student)/teachers/${teacher.id}` as any)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Appointed teacher ${teacher.name}. ${teacher.specialization || teacher.title}.`}
+                    style={({ pressed }) => [
+                      styles.appointedTeacherCard,
+                      { borderColor: cardBorder, opacity: pressed ? 0.95 : 1 },
+                    ]}
+                  >
+                    <View style={styles.appointedAvatarCircle}>
+                      {isImg ? (
+                        <Image
+                          source={{ uri: teacher.avatar }}
+                          style={{ width: '100%', height: '100%', borderRadius: Radius.full }}
+                        />
+                      ) : (
+                        <Text style={{ fontSize: 24 }}>{teacher.avatar}</Text>
+                      )}
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.appointedEyebrow}>APPOINTED TEACHER</Text>
+                      <Text
+                        style={[
+                          styles.appointedName,
+                          {
+                            color: textPrimary,
+                            fontSize: Math.round(15 * settings.textScaleMultiplier),
+                          },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {teacher.name}
+                      </Text>
+                      {subjectNames || teacher.specialization ? (
+                        <Text style={[styles.appointedSub, { color: textSecondary }]} numberOfLines={1}>
+                          {subjectNames ? `${subjectNames}${teacher.specialization ? ` • ${teacher.specialization}` : ''}` : teacher.specialization}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Pressable
+                      onPress={() => router.push(`/(student)/messaging/${teacher.id}` as any)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Message ${teacher.name}`}
+                      style={styles.appointedMessagePill}
+                    >
+                      <Text style={styles.appointedMessageText}>Message</Text>
+                    </Pressable>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
+        {/* Learn With a Teacher — Active Teachers Only (up to 4) */}
+        <View style={styles.sectionBlock}>
+          <View style={styles.sectionHeaderRow}>
+            <View style={{ flex: 1, paddingRight: 8 }}>
+              <Text
+                style={[
+                  styles.sectionTitle,
+                  {
+                    color: textPrimary,
+                    fontSize: Math.round(Typography.title.fontSize * settings.textScaleMultiplier),
+                  },
+                ]}
+              >
+                Learn With a Teacher
+              </Text>
+              <Text
+                style={[
+                  styles.sectionSubtitle,
+                  {
+                    color: textSecondary,
+                    fontSize: Math.round(13 * settings.textScaleMultiplier),
+                  },
+                ]}
+              >
+                Find someone who can guide your learning.
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => router.push('/(student)/teachers')}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="See all active teachers"
+              style={styles.viewAllBtn}
+            >
+              <Text style={[styles.viewAllText, { color: textSecondary }]}>See All</Text>
+            </Pressable>
+          </View>
+
+          {filteredTeachers.length === 0 ? (
+            <View style={[styles.emptyCard, { marginHorizontal: 16, borderColor: cardBorder }]}>
+              <View style={styles.emptyIconCircle}>
+                <Ionicons name="people-outline" size={24} color={Colors.lavenderDark} />
               </View>
-              <Text style={styles.achieveTitle}>{recentAchievement.title}</Text>
-              <Text style={styles.achieveDesc}>{recentAchievement.description}</Text>
+              <Text style={[styles.emptyTitle, { color: textPrimary }]}>
+                No active teachers right now
+              </Text>
+              <Text style={[styles.emptyBody, { color: textSecondary }]}>
+                Active teachers will appear here as soon as they become available.
+              </Text>
             </View>
-          </Pressable>
-        )}
-      </ScrollView>
+          ) : (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.horizontalListContent}
+            >
+              {filteredTeachers.map((teacher, idx) => {
+                const tintBg = TEACHER_CARD_TINTS[idx % TEACHER_CARD_TINTS.length];
+                const subjectNames = teacher.subjects
+                  .map((s) => SUBJECT_SHORT_LABELS[s] || s)
+                  .join(' • ');
+                const isImg =
+                  teacher.avatar.startsWith('http://') ||
+                  teacher.avatar.startsWith('https://') ||
+                  teacher.avatar.startsWith('data:') ||
+                  teacher.avatar.startsWith('/');
 
-      {/* "Why This?" Explanation Modal */}
-      {activeRec && (
-        <ConfirmationModal
-          visible={whyThisModalVisible}
-          title="Why was this recommended?"
-          message={activeRec.reason}
-          confirmLabel="Got it!"
-          cancelLabel="Close"
-          icon="sparkles"
-          iconColor={Colors.teal}
-          onConfirm={() => setWhyThisModalVisible(false)}
-          onCancel={() => setWhyThisModalVisible(false)}
-        />
-      )}
+                return (
+                  <Pressable
+                    key={teacher.id}
+                    onPress={() => router.push(`/(student)/teachers/${teacher.id}` as any)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${teacher.name}. ${subjectNames ? `Teaches ${subjectNames}. ` : ''}${teacher.specialization}.`}
+                    style={({ pressed }) => [
+                      styles.teacherCard,
+                      {
+                        width: teacherCardWidth,
+                        borderColor: cardBorder,
+                        opacity: pressed ? 0.95 : 1,
+                      },
+                    ]}
+                  >
+                    <View style={[styles.teacherVisualBox, { backgroundColor: tintBg }]}>
+                      {teacher.availableToday ? (
+                        <View style={styles.availBadge}>
+                          <View style={styles.availDot} />
+                          <Text style={styles.availBadgeText}>Available</Text>
+                        </View>
+                      ) : null}
+
+                      {typeof teacher.rating === 'number' && teacher.rating > 0 ? (
+                        <View style={styles.teacherRatingPill}>
+                          <Ionicons name="star" size={11} color={Colors.butterDark} />
+                          <Text style={styles.teacherRatingText}>{teacher.rating}</Text>
+                        </View>
+                      ) : null}
+
+                      <View style={styles.teacherAvatarCircle}>
+                        {isImg ? (
+                          <Image
+                            source={{ uri: teacher.avatar }}
+                            style={{ width: '100%', height: '100%', borderRadius: Radius.full }}
+                          />
+                        ) : (
+                          <Text style={styles.teacherAvatarEmoji}>{teacher.avatar}</Text>
+                        )}
+                      </View>
+                    </View>
+
+                    <View style={styles.teacherBody}>
+                      <Text
+                        style={[
+                          styles.teacherName,
+                          {
+                            color: textPrimary,
+                            fontSize: Math.round(15 * settings.textScaleMultiplier),
+                          },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {teacher.name}
+                      </Text>
+
+                      {subjectNames ? (
+                        <Text style={styles.teacherSubjects} numberOfLines={1}>
+                          {subjectNames}
+                        </Text>
+                      ) : null}
+
+                      <Text
+                        style={[
+                          styles.teacherSpec,
+                          {
+                            color: textSecondary,
+                            fontSize: Math.round(12 * settings.textScaleMultiplier),
+                          },
+                        ]}
+                        numberOfLines={2}
+                      >
+                        {teacher.specialization || teacher.title || 'Certified Educator'}
+                      </Text>
+                    </View>
+
+                    <View style={styles.teacherFooter}>
+                      <Text style={[styles.teacherSlot, { color: textSecondary }]} numberOfLines={1}>
+                        {teacher.nextSlotText ||
+                          (typeof teacher.experienceYears === 'number'
+                            ? `${teacher.experienceYears} yrs exp`
+                            : 'Active')}
+                      </Text>
+                      <Pressable
+                        onPress={(e) => {
+                          e.stopPropagation?.();
+                          router.push({
+                            pathname: '/(student)/teachers/[id]',
+                            params: { id: teacher.id, book: '1' },
+                          } as any);
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Book ${teacher.name}`}
+                        style={styles.teacherBookPill}
+                      >
+                        <Text style={styles.teacherBookText}>Book</Text>
+                      </Pressable>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          )}
+        </View>
+
+        {/* Your Assignments — Conditional Display for Authenticated Student */}
+        <View style={styles.sectionBlock}>
+          <View style={styles.sectionHeaderRow}>
+            <Text
+              style={[
+                styles.sectionTitle,
+                {
+                  color: textPrimary,
+                  fontSize: Math.round(Typography.title.fontSize * settings.textScaleMultiplier),
+                },
+              ]}
+            >
+              Your Assignments
+            </Text>
+            <Pressable
+              onPress={() => router.push('/(student)/assignments')}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={`View all ${assignments.length} assignments`}
+              style={styles.viewAllBtn}
+            >
+              <Text style={[styles.viewAllText, { color: textSecondary }]}>See all</Text>
+            </Pressable>
+          </View>
+
+          {featuredAssignment ? (
+            (() => {
+              const visual =
+                SUBJECT_VISUALS[featuredAssignment.subjectId] || SUBJECT_VISUALS.math;
+              const isFinished =
+                featuredAssignment.status === 'COMPLETED' ||
+                featuredAssignment.status === 'REVIEWED' ||
+                featuredAssignment.status === 'SUBMITTED';
+              return (
+                <Pressable
+                  onPress={() =>
+                    router.push(`/(student)/assignments/${featuredAssignment.id}` as any)
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel={`Assignment: ${featuredAssignment.title}, ${visual.shortName}, due ${featuredAssignment.dueDate}. Tap to open.`}
+                  style={({ pressed }) => [
+                    styles.assignmentCard,
+                    { borderColor: cardBorder, opacity: pressed ? 0.95 : 1 },
+                  ]}
+                >
+                  <View style={styles.assignmentTopRow}>
+                    <View style={[styles.assignmentSubPill, { backgroundColor: visual.light }]}>
+                      <Text style={[styles.assignmentSubText, { color: visual.textOnLight }]}>
+                        {visual.shortName}
+                      </Text>
+                    </View>
+                    <StatusBadge status={featuredAssignment.status} />
+                  </View>
+
+                  <Text
+                    style={[
+                      styles.assignmentTitle,
+                      {
+                        color: textPrimary,
+                        fontSize: Math.round(16 * settings.textScaleMultiplier),
+                      },
+                    ]}
+                    numberOfLines={2}
+                  >
+                    {featuredAssignment.title}
+                  </Text>
+
+                  <View style={styles.assignmentFooterRow}>
+                    <View style={styles.assignmentMetaWrap}>
+                      <View style={styles.assignmentDueRow}>
+                        <Ionicons name="calendar-outline" size={14} color={textSecondary} />
+                        <Text style={[styles.assignmentDueText, { color: textSecondary }]}>
+                          Due: {featuredAssignment.dueDate}
+                        </Text>
+                      </View>
+                      <Text style={styles.assignmentXp}>+{featuredAssignment.xpReward} XP</Text>
+                    </View>
+
+                    <View style={styles.assignmentCta}>
+                      <Text style={styles.assignmentCtaText}>
+                        {isFinished
+                          ? 'View →'
+                          : featuredAssignment.status === 'IN_PROGRESS'
+                          ? 'Continue →'
+                          : 'Start →'}
+                      </Text>
+                    </View>
+                  </View>
+                </Pressable>
+              );
+            })()
+          ) : (
+            <View style={[styles.emptyCard, { marginHorizontal: 16, borderColor: cardBorder }]}>
+              <View style={styles.emptyIconCircle}>
+                <Ionicons name="clipboard-outline" size={24} color={Colors.lavenderDark} />
+              </View>
+              <Text style={[styles.emptyTitle, { color: textPrimary }]}>
+                No assignments yet
+              </Text>
+              <Text style={[styles.emptyBody, { color: textSecondary }]}>
+                Assignments from your teacher or admin will appear here once assigned.
+              </Text>
+            </View>
+          )}
+        </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -357,346 +1038,442 @@ export default function StudentHomeScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
+  },
+  skeletonWrap: {
+    padding: 16,
+  },
+  skeletonRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 14,
   },
   scrollContent: {
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 40,
+    paddingBottom: 24,
   },
-  statsBar: {
+  headlineWrap: {
+    paddingHorizontal: 16,
+    paddingTop: 6,
+    paddingBottom: 14,
+  },
+  statsCardsRow: {
+    flexDirection: 'row',
+    paddingHorizontal: 16,
+    gap: 12,
+    marginBottom: 16,
+  },
+  statCard: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 16,
-  },
-  continueCard: {
-    backgroundColor: '#FFFFFF',
     borderRadius: Radius.xl,
-    padding: 20,
-    borderWidth: 2,
-    borderColor: '#D4EFC3',
-    marginBottom: 16,
-    ...Shadows.card,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    borderWidth: 1,
+    gap: 10,
+    ...Shadows.subtle,
   },
-  continueTop: {
+  statIconBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: Radius.full,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  statEmoji: {
+    fontSize: 19,
+  },
+  statTextCol: {
+    flex: 1,
+  },
+  statLabel: {
+    fontWeight: '700',
+  },
+  statValue: {
+    fontWeight: '800',
+    marginTop: 1,
+    letterSpacing: -0.3,
+  },
+  categoryScroll: {
+    paddingHorizontal: 16,
+    paddingBottom: 6,
+    gap: 8,
+  },
+  categoryChip: {
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    minHeight: 38,
+    justifyContent: 'center',
+    ...Shadows.subtle,
+  },
+  categoryChipText: {
+    fontWeight: '700',
+  },
+  sectionBlock: {
+    marginTop: 20,
+  },
+  sectionHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 8,
+    paddingHorizontal: 16,
+    marginBottom: 12,
   },
-  continuePill: {
+  sectionTitle: {
+    fontWeight: '800',
+    letterSpacing: -0.3,
+  },
+  sectionSubtitle: {
+    marginTop: 2,
+    fontWeight: '500',
+  },
+  viewAllBtn: {
+    paddingVertical: 4,
+    paddingLeft: 10,
+  },
+  viewAllText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  horizontalListContent: {
+    paddingHorizontal: 16,
+    gap: 12,
+  },
+  subjectsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    paddingHorizontal: 16,
+    gap: 12,
+  },
+  subjectGridCard: {
+    width: '48%',
+    flexGrow: 1,
+    minWidth: 148,
+    borderRadius: Radius.xl,
+    padding: 15,
+    ...Shadows.subtle,
+  },
+  subjectCardTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.primaryDark,
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  arrowCircleDark: {
+    width: 30,
+    height: 30,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  subjectGridTitle: {
+    fontWeight: '600',
+    marginBottom: 4,
+  },
+  subjectMetricRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+  },
+  subjectBigNumber: {
+    fontSize: 24,
+    fontWeight: '800',
+    letterSpacing: -0.5,
+  },
+  subjectMetricSub: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  upcomingSessionBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.skyLight,
+    marginHorizontal: 16,
+    marginBottom: 12,
+    padding: 12,
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    borderColor: '#C5E4FA',
+  },
+  upcomingSessionAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: Radius.full,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  upcomingLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: Colors.skyDark,
+    letterSpacing: 0.4,
+  },
+  upcomingTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    marginTop: 1,
+  },
+  joinPill: {
+    backgroundColor: Colors.ink,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: Radius.full,
+  },
+  joinPillText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  teacherCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: Radius.xl,
+    padding: 12,
+    borderWidth: 1,
+    ...Shadows.card,
+  },
+  teacherVisualBox: {
+    height: 98,
+    borderRadius: Radius.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+    marginBottom: 10,
+  },
+  availBadge: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: Radius.full,
+    gap: 4,
+  },
+  availDot: {
+    width: 6,
+    height: 6,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.primary,
+  },
+  availBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: Colors.ink,
+  },
+  teacherRatingPill: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: Radius.full,
+    gap: 3,
+  },
+  teacherRatingText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: Colors.ink,
+  },
+  teacherAvatarCircle: {
+    width: 54,
+    height: 54,
+    borderRadius: Radius.full,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...Shadows.subtle,
+  },
+  teacherAvatarEmoji: {
+    fontSize: 28,
+  },
+  teacherBody: {
+    marginBottom: 12,
+  },
+  teacherName: {
+    fontWeight: '800',
+  },
+  teacherSubjects: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: Colors.lavenderDark,
+    marginTop: 2,
+  },
+  teacherSpec: {
+    marginTop: 4,
+    lineHeight: 16,
+    minHeight: 32,
+  },
+  teacherFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: Colors.divider,
+    gap: 8,
+  },
+  teacherSlot: {
+    flex: 1,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  teacherBookPill: {
+    backgroundColor: Colors.ink,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: Radius.full,
+  },
+  teacherBookText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  appointedTeacherCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: Radius.xl,
+    padding: 14,
+    borderWidth: 1,
+    gap: 12,
+    ...Shadows.card,
+  },
+  appointedAvatarCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.lavenderLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  appointedEyebrow: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: Colors.lavenderDark,
+    letterSpacing: 0.4,
+    marginBottom: 2,
+  },
+  appointedName: {
+    fontWeight: '800',
+  },
+  appointedSub: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  appointedMessagePill: {
+    backgroundColor: Colors.ink,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: Radius.full,
+  },
+  appointedMessageText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  assignmentCard: {
+    backgroundColor: '#FFFFFF',
+    marginHorizontal: 16,
+    borderRadius: Radius.xl,
+    padding: 16,
+    borderWidth: 1,
+    ...Shadows.card,
+  },
+  assignmentTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  assignmentSubPill: {
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: Radius.full,
   },
-  continuePillText: {
-    ...Typography.small,
-    fontSize: 10,
+  assignmentSubText: {
+    fontSize: 11,
     fontWeight: '800',
-    color: '#FFFFFF',
-    letterSpacing: 0.5,
   },
-  continueSubject: {
-    ...Typography.caption,
-    color: Colors.textSecondary,
-    fontWeight: '700',
-  },
-  continueTitle: {
-    ...Typography.heading,
-    color: Colors.textPrimary,
-    marginBottom: 6,
-  },
-  continueDesc: {
-    ...Typography.body,
-    color: Colors.textSecondary,
-    lineHeight: 22,
-  },
-  recCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
-    padding: 18,
-    borderWidth: 2,
-    borderColor: '#BFEFEB',
-    marginBottom: 16,
-    ...Shadows.card,
-  },
-  recHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  recTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  recTagText: {
-    ...Typography.small,
+  assignmentTitle: {
     fontWeight: '800',
-    color: Colors.tealDark,
-    letterSpacing: 0.5,
-    fontSize: 10,
-  },
-  whyThisText: {
-    ...Typography.small,
-    color: Colors.tealDark,
-    fontWeight: '700',
-  },
-  recTitle: {
-    ...Typography.subtitle,
-    color: Colors.textPrimary,
-    marginBottom: 4,
-  },
-  recReason: {
-    ...Typography.caption,
-    color: Colors.textSecondary,
-    lineHeight: 18,
     marginBottom: 12,
   },
-  recActionRow: {
+  assignmentFooterRow: {
     flexDirection: 'row',
     alignItems: 'center',
-  },
-  askAiBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: Colors.tealLight,
-    paddingHorizontal: 14,
-    height: 44,
-    borderRadius: Radius.lg,
-    borderWidth: 1.5,
-    borderColor: '#A1E6DE',
-  },
-  askAiText: {
-    ...Typography.caption,
-    fontWeight: '700',
-    color: Colors.tealDark,
-    marginLeft: 6,
-  },
-  sectionWrap: {
-    marginBottom: 16,
-  },
-  sectionHeaderRow: {
-    flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  sectionTitle: {
-    ...Typography.title,
-    color: Colors.textPrimary,
-  },
-  sectionSubtitle: {
-    ...Typography.caption,
-    color: Colors.textSecondary,
-    marginTop: 1,
-  },
-  viewAllText: {
-    ...Typography.small,
-    fontWeight: '800',
-    color: Colors.blueDark,
-  },
-  asgPreviewCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
-    padding: 16,
-    borderWidth: 1.5,
-    borderColor: Colors.border,
-    ...Shadows.card,
-  },
-  asgTopRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  xpPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFF8D9',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: Radius.full,
-  },
-  xpPillText: {
-    ...Typography.small,
-    fontWeight: '800',
-    color: '#8A6200',
-    marginLeft: 3,
-    fontSize: 11,
-  },
-  asgTitle: {
-    ...Typography.subtitle,
-    color: Colors.textPrimary,
-    marginBottom: 4,
-  },
-  asgDesc: {
-    ...Typography.caption,
-    color: Colors.textSecondary,
-    lineHeight: 18,
-    marginBottom: 10,
-  },
-  asgFooter: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingTop: 8,
+    paddingTop: 10,
     borderTopWidth: 1,
     borderTopColor: Colors.divider,
+    gap: 10,
   },
-  asgMeta: {
-    ...Typography.small,
-    color: Colors.textSecondary,
-    fontSize: 11,
+  assignmentMetaWrap: {
+    flex: 1,
+    gap: 2,
+  },
+  assignmentDueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  assignmentDueText: {
+    fontSize: 12,
     fontWeight: '600',
   },
-  asgDue: {
-    ...Typography.small,
-    color: Colors.textMuted,
+  assignmentXp: {
     fontSize: 11,
+    fontWeight: '800',
+    color: Colors.butterDark,
   },
-  teacherDiscoveryCard: {
+  assignmentCta: {
+    backgroundColor: Colors.ink,
+    paddingHorizontal: 15,
+    paddingVertical: 8,
+    borderRadius: Radius.full,
+  },
+  assignmentCtaText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  emptyCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: Radius.xl,
-    padding: 18,
-    borderWidth: 1.5,
-    borderColor: Colors.border,
-    marginBottom: 16,
-    ...Shadows.card,
-  },
-  teacherDiscTop: {
-    flexDirection: 'row',
+    padding: 20,
+    borderWidth: 1,
     alignItems: 'center',
-    marginBottom: 12,
+    ...Shadows.subtle,
   },
-  teacherIconCircle: {
-    width: 44,
-    height: 44,
+  emptyIconCircle: {
+    width: 48,
+    height: 48,
     borderRadius: Radius.full,
-    backgroundColor: Colors.blueDark,
+    backgroundColor: Colors.lavenderLight,
     alignItems: 'center',
     justifyContent: 'center',
+    marginBottom: 8,
   },
-  teacherDiscTitle: {
-    ...Typography.subtitle,
-    color: Colors.textPrimary,
+  emptyTitle: {
+    fontSize: 15,
+    fontWeight: '800',
   },
-  teacherDiscSub: {
-    ...Typography.caption,
-    color: Colors.textSecondary,
+  emptyBody: {
+    fontSize: 13,
+    textAlign: 'center',
+    marginTop: 4,
     lineHeight: 18,
-    marginTop: 2,
-  },
-  teacherAvatarsRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 12,
-  },
-  teacherMiniChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#F3F4F6',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: Radius.full,
-  },
-  teacherMiniName: {
-    ...Typography.small,
-    fontWeight: '700',
-    color: Colors.textPrimary,
-    fontSize: 11,
-  },
-  exploreTeachersBtn: {
-    backgroundColor: '#EAF6FF',
-    borderWidth: 1.5,
-    borderColor: '#BADEF9',
-    paddingVertical: 10,
-    borderRadius: Radius.lg,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  exploreTeachersText: {
-    ...Typography.caption,
-    fontWeight: '800',
-    color: Colors.blueDark,
-  },
-  aiHelperBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
-    padding: 16,
-    borderWidth: 1.5,
-    borderColor: Colors.border,
-    marginBottom: 16,
-    ...Shadows.subtle,
-  },
-  aiIconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: Radius.full,
-    backgroundColor: Colors.purple,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  aiBarTitle: {
-    ...Typography.subtitle,
-    color: Colors.textPrimary,
-  },
-  aiBarSub: {
-    ...Typography.caption,
-    color: Colors.textSecondary,
-    marginTop: 2,
-  },
-  achievementCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFDF0',
-    borderRadius: Radius.xl,
-    padding: 16,
-    borderWidth: 1.5,
-    borderColor: '#FFEBA3',
-    marginBottom: 16,
-    ...Shadows.subtle,
-  },
-  achieveIconBox: {
-    width: 52,
-    height: 52,
-    borderRadius: Radius.full,
-    backgroundColor: '#FFF4C2',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  achieveHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 2,
-  },
-  achieveBadgeTag: {
-    ...Typography.small,
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#8A6200',
-    letterSpacing: 0.5,
-  },
-  viewProgressLink: {
-    ...Typography.small,
-    fontSize: 10,
-    fontWeight: '700',
-    color: Colors.blueDark,
-  },
-  achieveTitle: {
-    ...Typography.subtitle,
-    color: Colors.textPrimary,
-  },
-  achieveDesc: {
-    ...Typography.caption,
-    color: Colors.textSecondary,
-    lineHeight: 16,
-    marginTop: 2,
+    maxWidth: 280,
   },
 });

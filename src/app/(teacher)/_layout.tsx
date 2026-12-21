@@ -1,39 +1,55 @@
 import React from 'react';
-import { Tabs } from 'expo-router';
+import { Redirect, Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, Radius, Typography } from '../../constants/theme';
-import { useAccessibility } from '../../context/AccessibilityContext';
+import { FloatingTabBar } from '../../components/navigation/FloatingTabBar';
+import { useAuth } from '../../context/AuthContext';
 
 export default function TeacherTabsLayout() {
-  const { settings } = useAccessibility();
+  const { isLoaded, isInitialized, isSignedIn, session, role, studentProfile } = useAuth();
+
+  if (!isLoaded || !isInitialized) {
+    return null;
+  }
+
+  if (role === 'ADMIN') {
+    return <Redirect href="/(auth)/login" />;
+  }
+
+  if (!isSignedIn || !session) {
+    return <Redirect href="/(auth)/welcome" />;
+  }
+
+  if (role !== 'TEACHER') {
+    return (
+      <Redirect
+        href={
+          studentProfile?.onboardingAssessmentCompleted === false
+            ? '/(student)/assessment'
+            : '/(student)/home'
+        }
+      />
+    );
+  }
 
   return (
     <Tabs
+      tabBar={(props) => (
+        <FloatingTabBar
+          {...props}
+          visibleRouteNames={['dashboard', 'students', 'sessions', 'feedback', 'profile']}
+        />
+      )}
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: Colors.primaryDark,
-        tabBarInactiveTintColor: Colors.textMuted,
-        tabBarStyle: {
-          backgroundColor: '#FFFFFF',
-          borderTopColor: Colors.border,
-          borderTopWidth: 1.5,
-          height: 68,
-          paddingBottom: 8,
-          paddingTop: 8,
-        },
-        tabBarLabelStyle: {
-          ...Typography.small,
-          fontWeight: '700',
-          fontSize: 11 * settings.textScaleMultiplier,
-        },
       }}
     >
       <Tabs.Screen
         name="dashboard"
         options={{
           title: 'Dashboard',
+          tabBarAccessibilityLabel: 'Dashboard',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'grid' : 'grid-outline'} size={24} color={color} />
+            <Ionicons name={focused ? 'grid' : 'grid-outline'} size={21} color={color} />
           ),
         }}
       />
@@ -41,8 +57,9 @@ export default function TeacherTabsLayout() {
         name="students"
         options={{
           title: 'Students',
+          tabBarAccessibilityLabel: 'Students',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'people' : 'people-outline'} size={24} color={color} />
+            <Ionicons name={focused ? 'people' : 'people-outline'} size={21} color={color} />
           ),
         }}
       />
@@ -50,8 +67,9 @@ export default function TeacherTabsLayout() {
         name="sessions"
         options={{
           title: 'Sessions',
+          tabBarAccessibilityLabel: 'Sessions',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'calendar' : 'calendar-outline'} size={24} color={color} />
+            <Ionicons name={focused ? 'calendar' : 'calendar-outline'} size={21} color={color} />
           ),
         }}
       />
@@ -59,8 +77,9 @@ export default function TeacherTabsLayout() {
         name="feedback"
         options={{
           title: 'Feedback',
+          tabBarAccessibilityLabel: 'Feedback',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'star' : 'star-outline'} size={24} color={color} />
+            <Ionicons name={focused ? 'star' : 'star-outline'} size={21} color={color} />
           ),
         }}
       />
@@ -68,8 +87,9 @@ export default function TeacherTabsLayout() {
         name="profile"
         options={{
           title: 'Profile',
+          tabBarAccessibilityLabel: 'Profile',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'person' : 'person-outline'} size={24} color={color} />
+            <Ionicons name={focused ? 'person' : 'person-outline'} size={21} color={color} />
           ),
         }}
       />

@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet, ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, Radius, Typography, Spacing } from '../../constants/theme';
+import { Colors, Radius, Typography, Spacing, Shadows } from '../../constants/theme';
 import { PrimaryButton } from './PrimaryButton';
 
 export interface EmptyStateProps {
@@ -18,15 +18,15 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
   title,
   message,
   icon = 'file-tray-outline',
-  iconColor = Colors.primary,
+  iconColor = Colors.lavenderDark,
   actionTitle,
   onAction,
   style,
 }) => {
   return (
     <View style={[styles.container, style]}>
-      <View style={[styles.iconCircle, { backgroundColor: iconColor + '18' }]}>
-        <Ionicons name={icon} size={40} color={iconColor} />
+      <View style={[styles.iconCircle, { backgroundColor: Colors.lavenderLight }]}>
+        <Ionicons name={icon} size={36} color={iconColor} />
       </View>
       <Text style={styles.title}>{title}</Text>
       <Text style={styles.message}>{message}</Text>
@@ -47,28 +47,33 @@ const styles = StyleSheet.create({
     padding: Spacing.xxl,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    ...Shadows.subtle,
   },
   iconCircle: {
-    width: 80,
-    height: 80,
+    width: 72,
+    height: 72,
     borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: Spacing.lg,
+    marginBottom: Spacing.md,
   },
   title: {
     ...Typography.title,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     textAlign: 'center',
-    marginBottom: 8,
+    marginBottom: 6,
   },
   message: {
     ...Typography.body,
     color: Colors.textSecondary,
     textAlign: 'center',
     lineHeight: 22,
-    maxWidth: 320,
-    marginBottom: Spacing.xl,
+    maxWidth: 300,
+    marginBottom: Spacing.lg,
   },
   actionBtn: {
     minWidth: 200,

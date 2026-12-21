@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -8,7 +8,7 @@ import {
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Radius, Typography, Shadows, Spacing } from '../../constants/theme';
 import { Header } from '../../components/navigation/Header';
@@ -26,11 +26,21 @@ import {
 } from '../../services/teachers/teacherService';
 import {
   sessionService,
+  isSessionUpcomingConfirmed,
+  isSessionCompleted,
+  isSessionCancelled,
 } from '../../services/sessions/sessionService';
+import { useAuth } from '../../context/AuthContext';
 import { TeacherSession, SubjectId } from '../../types';
 
+type SessionSubTab = 'UPCOMING' | 'COMPLETED' | 'CANCELLED';
+
 export default function StudentTeachersScreen() {
-  const [activeTab, setActiveTab] = useState<'FIND' | 'SESSIONS'>('FIND');
+  const { tab } = useLocalSearchParams<{ tab?: string }>();
+  const [activeTab, setActiveTab] = useState<'FIND' | 'SESSIONS'>(
+    tab === 'sessions' ? 'SESSIONS' : 'FIND'
+  );
+  const [sessionSubTab, setSessionSubTab] = useState<SessionSubTab>('UPCOMING');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState<string>('all');
   const [teachers, setTeachers] = useState<TeacherListItem[]>([]);
@@ -41,8 +51,17 @@ export default function StudentTeachersScreen() {
   const [cancelModalVisible, setCancelModalVisible] = useState(false);
   const [sessionToCancel, setSessionToCancel] = useState<TeacherSession | null>(null);
 
+  const { user } = useAuth();
   const { settings } = useAccessibility();
   const { showSuccess, showInfo } = useToast();
+
+  useEffect(() => {
+    if (tab === 'sessions') {
+      setActiveTab('SESSIONS');
+    } else if (tab === 'find') {
+      setActiveTab('FIND');
+    }
+  }, [tab]);
 
   const filterOptions = [
     { id: 'all', label: 'All Specialists' },
@@ -52,7 +71,7 @@ export default function StudentTeachersScreen() {
     { id: 'today', label: '⚡ Available Today' },
   ];
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     let subFilter: SubjectId | undefined = undefined;
     let todayFilter = false;
 
@@ -61,20 +80,28 @@ export default function StudentTeachersScreen() {
     if (selectedFilter === 'lifeskills') subFilter = 'lifeskills';
     if (selectedFilter === 'today') todayFilter = true;
 
-    const list = await teacherService.getTeachers({
-      search: searchQuery,
-      subject: subFilter,
-      availableTodayOnly: todayFilter,
-    });
+    const [list, booked] = await Promise.all([
+      teacherService.getTeachers({
+        search: searchQuery,
+        subject: subFilter,
+        availableTodayOnly: todayFilter,
+        activeOnly: true,
+      }),
+      sessionService.getSessions(undefined, user?.id),
+    ]);
     setTeachers(list);
-
-    const booked = await sessionService.getSessions();
     setSessions(booked);
-  };
+  }, [searchQuery, selectedFilter, user?.id]);
 
   useEffect(() => {
     loadData();
-  }, [searchQuery, selectedFilter]);
+  }, [loadData]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadData();
+    }, [loadData])
+  );
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -82,8 +109,15 @@ export default function StudentTeachersScreen() {
     setRefreshing(false);
   };
 
-  const handleBook = (teacher: TeacherListItem) => {
+  const handleOpenProfile = (teacher: TeacherListItem) => {
     router.push(`/(student)/teachers/${teacher.id}` as any);
+  };
+
+  const handleBook = (teacher: TeacherListItem) => {
+    router.push({
+      pathname: '/(student)/teachers/[id]',
+      params: { id: teacher.id, book: '1' },
+    } as any);
   };
 
   const handleCancelPrompt = (session: TeacherSession) => {
@@ -127,7 +161,7 @@ export default function StudentTeachersScreen() {
           <Text
             style={[styles.tabToggleText, activeTab === 'SESSIONS' && styles.tabToggleTextActive]}
           >
-            My Sessions ({sessions.filter((s) => s.status === 'UPCOMING').length})
+            My Sessions ({sessions.filter((s) => isSessionUpcomingConfirmed(s.status)).length})
           </Text>
         </Pressable>
       </View>
@@ -158,13 +192,25 @@ export default function StudentTeachersScreen() {
 
           {teachers.length === 0 ? (
             <EmptyState
-              title="No teachers matched"
-              message="Try clearing your filters or searching for general subjects."
-              actionTitle="Reset Filters"
-              onAction={() => {
-                setSearchQuery('');
-                setSelectedFilter('all');
-              }}
+              title={
+                searchQuery || selectedFilter !== 'all'
+                  ? 'No active teachers matched'
+                  : 'No active teachers available'
+              }
+              message={
+                searchQuery || selectedFilter !== 'all'
+                  ? 'Try clearing your filters or searching for general subjects.'
+                  : 'Active teachers will appear here once they become available.'
+              }
+              actionTitle={searchQuery || selectedFilter !== 'all' ? 'Reset Filters' : undefined}
+              onAction={
+                searchQuery || selectedFilter !== 'all'
+                  ? () => {
+                      setSearchQuery('');
+                      setSelectedFilter('all');
+                    }
+                  : undefined
+              }
             />
           ) : (
             teachers.map((t) => (
@@ -172,42 +218,104 @@ export default function StudentTeachersScreen() {
                 key={t.id}
                 teacher={t}
                 onBook={() => handleBook(t)}
-                onPressProfile={() => handleBook(t)}
+                onPressProfile={() => handleOpenProfile(t)}
               />
             ))
           )}
         </ScrollView>
       )}
 
-      {/* Tab 2: My Booked Sessions */}
-      {activeTab === 'SESSIONS' && (
-        <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />
-          }
-        >
-          {sessions.length === 0 ? (
-            <EmptyState
-              title="No sessions booked yet"
-              message="Connect with a patient teacher for step-by-step guidance."
-              actionTitle="Find a Teacher"
-              onAction={() => setActiveTab('FIND')}
-            />
-          ) : (
-            sessions.map((sess) => (
-              <SessionCard
-                key={sess.id}
-                session={sess}
-                onJoin={() => router.push(`/(student)/sessions/call/${sess.id}` as any)}
-                onCancel={sess.status === 'UPCOMING' ? () => handleCancelPrompt(sess) : undefined}
-                onViewFeedback={() => router.push(`/(student)/sessions/${sess.id}` as any)}
-              />
-            ))
-          )}
-        </ScrollView>
-      )}
+      {/* Tab 2: My Sessions — Upcoming, Completed, Cancelled subsections */}
+      {activeTab === 'SESSIONS' && (() => {
+        const upcomingList = sessions.filter((s) => isSessionUpcomingConfirmed(s.status));
+        const completedList = sessions.filter((s) => isSessionCompleted(s.status));
+        const cancelledList = sessions.filter((s) => isSessionCancelled(s.status));
+
+        const displayedSessions =
+          sessionSubTab === 'UPCOMING'
+            ? upcomingList
+            : sessionSubTab === 'COMPLETED'
+            ? completedList
+            : cancelledList;
+
+        return (
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            showsVerticalScrollIndicator={false}
+            refreshControl={
+              <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />
+            }
+          >
+            {/* Three Subsections Segmented Control */}
+            <View style={styles.subTabRow}>
+              {(
+                [
+                  { id: 'UPCOMING', label: `Upcoming (${upcomingList.length})` },
+                  { id: 'COMPLETED', label: `Completed (${completedList.length})` },
+                  { id: 'CANCELLED', label: `Cancelled (${cancelledList.length})` },
+                ] as { id: SessionSubTab; label: string }[]
+              ).map((sub) => {
+                const isSelected = sessionSubTab === sub.id;
+                return (
+                  <Pressable
+                    key={sub.id}
+                    onPress={() => setSessionSubTab(sub.id)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected }}
+                    accessibilityLabel={sub.label}
+                    style={[styles.subTabBtn, isSelected && styles.subTabBtnActive]}
+                  >
+                    <Text
+                      style={[
+                        styles.subTabText,
+                        isSelected && styles.subTabTextActive,
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {sub.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {displayedSessions.length === 0 ? (
+              sessionSubTab === 'UPCOMING' ? (
+                <EmptyState
+                  title="No upcoming sessions"
+                  message="Book a 1-on-1 consultation with an active teacher when you are ready."
+                  actionTitle="Find Teachers"
+                  onAction={() => setActiveTab('FIND')}
+                />
+              ) : sessionSubTab === 'COMPLETED' ? (
+                <EmptyState
+                  title="No completed sessions yet"
+                  message="Your finished teacher sessions and feedback history will appear here."
+                />
+              ) : (
+                <EmptyState
+                  title="No cancelled sessions"
+                  message="Any cancelled bookings will be listed here for your records."
+                />
+              )
+            ) : (
+              displayedSessions.map((sess) => (
+                <SessionCard
+                  key={sess.id}
+                  session={sess}
+                  onJoin={() => router.push(`/(student)/sessions/call/${sess.id}` as any)}
+                  onCancel={
+                    isSessionUpcomingConfirmed(sess.status)
+                      ? () => handleCancelPrompt(sess)
+                      : undefined
+                  }
+                  onViewFeedback={() => router.push(`/(student)/sessions/${sess.id}` as any)}
+                />
+              ))
+            )}
+          </ScrollView>
+        );
+      })()}
 
       {/* Cancel Confirmation Modal */}
       {sessionToCancel && (
@@ -231,26 +339,28 @@ export default function StudentTeachersScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
   },
   tabToggleRow: {
     flexDirection: 'row',
     backgroundColor: '#FFFFFF',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
-    gap: 10,
+    marginHorizontal: 16,
+    marginTop: 6,
+    padding: 5,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    gap: 6,
   },
   tabToggleBtn: {
     flex: 1,
     paddingVertical: 10,
     alignItems: 'center',
-    borderRadius: Radius.lg,
-    backgroundColor: '#F3F4F6',
+    borderRadius: Radius.full,
+    backgroundColor: 'transparent',
   },
   tabToggleBtnActive: {
-    backgroundColor: Colors.primary,
+    backgroundColor: Colors.ink,
   },
   tabToggleText: {
     ...Typography.caption,
@@ -258,6 +368,35 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
   },
   tabToggleTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '800',
+  },
+  subTabRow: {
+    flexDirection: 'row',
+    backgroundColor: '#FFFFFF',
+    padding: 4,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    gap: 4,
+    marginBottom: 16,
+  },
+  subTabBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+    borderRadius: Radius.full,
+    alignItems: 'center',
+  },
+  subTabBtnActive: {
+    backgroundColor: Colors.ink,
+  },
+  subTabText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.textSecondary,
+  },
+  subTabTextActive: {
     color: '#FFFFFF',
     fontWeight: '800',
   },

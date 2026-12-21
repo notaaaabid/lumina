@@ -1,72 +1,106 @@
+import { StyleSheet } from 'react-native';
+
 // ============================================================================
 // LUMINA DESIGN SYSTEM TOKENS
+// Unified Pastel-Pop Educational Design System
 // "Learn at your own pace."
 // ============================================================================
 
 export const Colors = {
-  // Brand Primary
-  primary: '#58CC02',
-  primaryDark: '#46A302',
-  primaryLight: '#E5F9D3',
+  // Brand Ink (Primary CTAs, Floating Nav, Bold Typography)
+  ink: '#141418',
+  inkSoft: '#27272F',
 
-  // Accent Colors
-  blue: '#1CB0F6',
-  blueDark: '#0E88C7',
-  blueLight: '#DDF4FE',
+  // Pastel Pop Palette (Reference-Driven)
+  lavender: '#CBB8FF',
+  lavenderLight: '#EFEAFF',
+  lavenderSoft: '#F6F3FF',
+  lavenderDark: '#5A3FD6',
 
-  yellow: '#FFC800',
-  yellowDark: '#E5B200',
-  yellowLight: '#FFF8D9',
+  orchid: '#F4BEF7',
+  orchidLight: '#FDF0FE',
+  orchidDark: '#9A2BA6',
 
-  orange: '#FF9600',
-  orangeDark: '#D97D00',
-  orangeLight: '#FFF0D9',
+  butter: '#FFE37D',
+  butterLight: '#FFF6D6',
+  butterDark: '#8E6200',
 
-  red: '#FF4B4B',
-  redDark: '#EA2B2B',
-  redLight: '#FFECEC',
+  mint: '#BCEFD0',
+  mintLight: '#E8FAEF',
+  mintDark: '#177A49',
 
-  purple: '#CE82FF',
-  purpleDark: '#A555E0',
-  purpleLight: '#F7EDFF',
+  sky: '#BEE4FF',
+  skyLight: '#EAF6FF',
+  skyDark: '#0C67A3',
 
-  teal: '#00BFA6',
-  tealDark: '#009783',
-  tealLight: '#E0F8F5',
+  peach: '#FFD6BA',
+  peachLight: '#FFF0E6',
+  peachDark: '#A54A12',
 
-  // Neutral Colors
-  background: '#F7F7F7',
+  // Semantic Primary (Mint-Emerald for completion, streaks & positive progress)
+  primary: '#22A86B',
+  primaryDark: '#177A49',
+  primaryLight: '#E5FAEE',
+
+  // Subject & Semantic Accents
+  blue: '#38A3F1',
+  blueDark: '#0C67A3',
+  blueLight: '#EAF6FF',
+
+  yellow: '#FFD84D',
+  yellowDark: '#A37000',
+  yellowLight: '#FFF6D6',
+
+  orange: '#FF944D',
+  orangeDark: '#A54A12',
+  orangeLight: '#FFF0E6',
+
+  red: '#F04D57',
+  redDark: '#C8232C',
+  redLight: '#FFECEE',
+
+  purple: '#8B6CF6',
+  purpleDark: '#5A3FD6',
+  purpleLight: '#EFEAFF',
+
+  teal: '#19B5A0',
+  tealDark: '#0E7C6D',
+  tealLight: '#E4F9F5',
+
+  // Neutral Surfaces & Borders
+  background: '#F7F6FA',
   surface: '#FFFFFF',
+  surfaceMuted: '#F1EFF7',
   card: '#FFFFFF',
-  cardBorder: '#E5E5E5',
-  cardBevel: '#E0E0E0',
+  cardBorder: '#E8E6F0',
+  cardBevel: '#E2E0EC',
 
-  textPrimary: '#3C3C3C',
-  textSecondary: '#777777',
-  textMuted: '#AFAFAF',
+  textPrimary: '#141418',
+  textSecondary: '#6E6D7A',
+  textMuted: '#9E9DAB',
   textInverse: '#FFFFFF',
 
-  border: '#E5E5E5',
-  borderDark: '#CECECE',
-  divider: '#EBEBEB',
+  border: '#E8E6F0',
+  borderDark: '#141418',
+  divider: '#EFEFF5',
 
   // States
-  success: '#58CC02',
-  successLight: '#E5F9D3',
-  warning: '#FFC800',
-  warningLight: '#FFF8D9',
-  error: '#FF4B4B',
-  errorLight: '#FFECEC',
-  info: '#1CB0F6',
-  infoLight: '#DDF4FE',
+  success: '#22A86B',
+  successLight: '#E5FAEE',
+  warning: '#FFD84D',
+  warningLight: '#FFF6D6',
+  error: '#F04D57',
+  errorLight: '#FFECEE',
+  info: '#38A3F1',
+  infoLight: '#EAF6FF',
 
-  // High contrast mode overrides
+  // High contrast mode overrides (ASD Accessibility)
   highContrast: {
     background: '#FFFFFF',
     textPrimary: '#000000',
-    textSecondary: '#333333',
+    textSecondary: '#222222',
     border: '#000000',
-    primary: '#2E7D32',
+    primary: '#141418',
   },
 } as const;
 
@@ -75,28 +109,32 @@ export const SubjectTheme = {
     name: 'Mathematics',
     primary: Colors.blue,
     dark: Colors.blueDark,
-    light: Colors.blueLight,
+    light: Colors.skyLight,
+    pastel: Colors.sky,
     icon: 'calculator',
   },
   english: {
     name: 'English',
     primary: Colors.purple,
-    dark: Colors.purpleDark,
-    light: Colors.purpleLight,
+    dark: Colors.lavenderDark,
+    light: Colors.lavenderLight,
+    pastel: Colors.lavender,
     icon: 'book-open',
   },
   general: {
     name: 'General Knowledge',
     primary: Colors.yellow,
-    dark: Colors.yellowDark,
-    light: Colors.yellowLight,
+    dark: Colors.butterDark,
+    light: Colors.butterLight,
+    pastel: Colors.butter,
     icon: 'compass',
   },
   lifeskills: {
     name: 'Life Skills',
     primary: Colors.orange,
-    dark: Colors.orangeDark,
-    light: Colors.orangeLight,
+    dark: Colors.peachDark,
+    light: Colors.peachLight,
+    pastel: Colors.peach,
     icon: 'heart',
   },
   ai: {
@@ -104,57 +142,75 @@ export const SubjectTheme = {
     primary: Colors.teal,
     dark: Colors.tealDark,
     light: Colors.tealLight,
+    pastel: Colors.mint,
     icon: 'sparkles',
   },
 } as const;
 
+export const FontFamily = {
+  regular: 'BricolageGrotesque_400Regular',
+  medium: 'BricolageGrotesque_500Medium',
+  semibold: 'BricolageGrotesque_600SemiBold',
+  bold: 'BricolageGrotesque_700Bold',
+  extrabold: 'BricolageGrotesque_800ExtraBold',
+} as const;
+
 export const Typography = {
-  // Rounded, highly legible font sizes & weights
   display: {
+    fontFamily: FontFamily.extrabold,
     fontSize: 32,
-    lineHeight: 40,
+    lineHeight: 38,
     fontWeight: '800' as const,
-    letterSpacing: -0.5,
+    letterSpacing: -0.6,
   },
   heading: {
+    fontFamily: FontFamily.extrabold,
     fontSize: 24,
-    lineHeight: 32,
-    fontWeight: '700' as const,
-    letterSpacing: -0.2,
+    lineHeight: 30,
+    fontWeight: '800' as const,
+    letterSpacing: -0.4,
   },
   title: {
+    fontFamily: FontFamily.bold,
     fontSize: 20,
-    lineHeight: 28,
-    fontWeight: '700' as const,
+    lineHeight: 26,
+    fontWeight: '800' as const,
+    letterSpacing: -0.2,
   },
   subtitle: {
-    fontSize: 17,
-    lineHeight: 24,
-    fontWeight: '600' as const,
+    fontFamily: FontFamily.bold,
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '700' as const,
   },
   bodyLarge: {
-    fontSize: 17,
+    fontFamily: FontFamily.medium,
+    fontSize: 16,
     lineHeight: 24,
-    fontWeight: '400' as const,
+    fontWeight: '500' as const,
   },
   body: {
+    fontFamily: FontFamily.regular,
     fontSize: 15,
     lineHeight: 22,
     fontWeight: '400' as const,
   },
   caption: {
+    fontFamily: FontFamily.medium,
     fontSize: 13,
     lineHeight: 18,
     fontWeight: '500' as const,
   },
   small: {
+    fontFamily: FontFamily.bold,
     fontSize: 11,
     lineHeight: 16,
-    fontWeight: '600' as const,
+    fontWeight: '700' as const,
   },
   button: {
-    fontSize: 16,
-    lineHeight: 22,
+    fontFamily: FontFamily.bold,
+    fontSize: 15,
+    lineHeight: 20,
     fontWeight: '700' as const,
     textTransform: 'none' as const,
   },
@@ -173,38 +229,83 @@ export const Spacing = {
 } as const;
 
 export const Radius = {
-  xs: 6,
-  sm: 10,
-  md: 14,
-  lg: 18,
-  xl: 22,
+  xs: 8,
+  sm: 12,
+  md: 16,
+  lg: 20,
+  xl: 24,
+  xxl: 30,
   full: 9999,
 } as const;
 
 export const Shadows = {
-  // 3D tactile button bottom edge
-  buttonBevel: 4,
-  cardBevel: 3,
+  // Clean modern surface elevation without heavy bevels
+  buttonBevel: 0,
+  cardBevel: 0,
 
   subtle: {
-    shadowColor: '#000',
+    shadowColor: '#141418',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
     elevation: 2,
   },
   medium: {
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
+    shadowColor: '#141418',
+    shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.08,
-    shadowRadius: 8,
-    elevation: 4,
+    shadowRadius: 16,
+    elevation: 5,
   },
   card: {
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.06,
-    shadowRadius: 6,
+    shadowColor: '#141418',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 12,
     elevation: 3,
   },
 } as const;
+
+let stylesheetFontPatched = false;
+
+function mapWeightToBricolage(weight: unknown): string {
+  switch (String(weight || '400')) {
+    case '800':
+    case '900':
+      return FontFamily.extrabold;
+    case '700':
+    case 'bold':
+      return FontFamily.bold;
+    case '600':
+      return FontFamily.semibold;
+    case '500':
+      return FontFamily.medium;
+    default:
+      return FontFamily.regular;
+  }
+}
+
+if (!stylesheetFontPatched && typeof StyleSheet?.create === 'function') {
+  stylesheetFontPatched = true;
+  const originalCreate = StyleSheet.create.bind(StyleSheet);
+  (StyleSheet as any).create = (stylesObj: Record<string, any>) => {
+    if (!stylesObj || typeof stylesObj !== 'object') return originalCreate(stylesObj);
+    const enriched: Record<string, any> = {};
+    for (const [key, val] of Object.entries(stylesObj)) {
+      if (
+        val &&
+        typeof val === 'object' &&
+        !val.fontFamily &&
+        (val.fontSize !== undefined || val.fontWeight !== undefined)
+      ) {
+        enriched[key] = {
+          ...val,
+          fontFamily: mapWeightToBricolage(val.fontWeight),
+        };
+      } else {
+        enriched[key] = val;
+      }
+    }
+    return originalCreate(enriched);
+  };
+}

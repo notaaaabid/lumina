@@ -8,7 +8,6 @@ import {
   TextStyle,
   View,
 } from 'react-native';
-import * as Haptics from 'expo-haptics';
 import { Colors, Radius, Typography, Shadows, Spacing } from '../../constants/theme';
 import { useAccessibility } from '../../context/AccessibilityContext';
 
@@ -35,15 +34,15 @@ export const SecondaryButton: React.FC<SecondaryButtonProps> = ({
   textStyle,
   size = 'medium',
   accessibilityLabel,
-  color = Colors.textPrimary,
+  color = Colors.ink,
 }) => {
   const [pressed, setPressed] = useState(false);
   const { settings } = useAccessibility();
 
   const getHeight = () => {
     if (size === 'small') return 44;
-    if (size === 'large') return 60;
-    return 52;
+    if (size === 'large') return 56;
+    return 50;
   };
 
   const height = getHeight();
@@ -51,90 +50,66 @@ export const SecondaryButton: React.FC<SecondaryButtonProps> = ({
   const handlePressIn = () => {
     if (disabled || loading) return;
     setPressed(true);
-    if (settings.hapticFeedback) {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    }
-  };
-
-  const handlePressOut = () => {
-    setPressed(false);
   };
 
   return (
-    <View style={[styles.outerContainer, { height }, style]}>
-      {/* 3D Bottom Bevel Shadow */}
-      <View
-        style={[
-          styles.bevel,
-          {
-            backgroundColor: disabled ? '#E5E5E5' : '#D0D0D0',
-            borderRadius: Radius.lg,
-          },
-        ]}
-      />
-      {/* Interactive Surface */}
-      <Pressable
-        onPressIn={handlePressIn}
-        onPressOut={handlePressOut}
-        onPress={onPress}
-        disabled={disabled || loading}
-        accessibilityRole="button"
-        accessibilityLabel={accessibilityLabel || title}
-        accessibilityState={{ disabled: disabled || loading }}
-        style={[
-          styles.surface,
-          {
-            backgroundColor: '#FFFFFF',
-            borderColor: disabled ? '#E5E5E5' : '#E0E0E0',
-            borderRadius: Radius.lg,
-            height: height - Shadows.buttonBevel,
-            transform: [{ translateY: pressed ? Shadows.buttonBevel : 0 }],
-          },
-        ]}
-      >
-        {loading ? (
-          <ActivityIndicator color={color} size="small" />
-        ) : (
-          <View style={styles.contentRow}>
-            {icon ? <View style={styles.iconContainer}>{icon}</View> : null}
-            <Text
-              style={[
-                styles.title,
-                {
-                  color: disabled ? '#AFAFAF' : color,
-                  fontSize: Typography.button.fontSize * settings.textScaleMultiplier,
-                },
-                textStyle,
-              ]}
-            >
-              {title}
-            </Text>
-          </View>
-        )}
-      </Pressable>
-    </View>
+    <Pressable
+      onPressIn={handlePressIn}
+      onPressOut={() => setPressed(false)}
+      onPress={onPress}
+      disabled={disabled || loading}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel || title}
+      accessibilityState={{ disabled: disabled || loading }}
+      style={[
+        styles.button,
+        {
+          height,
+          backgroundColor: '#FFFFFF',
+          borderColor: disabled
+            ? '#E8E6F0'
+            : settings.highContrast
+            ? Colors.highContrast.border
+            : Colors.border,
+          opacity: pressed ? 0.88 : 1,
+        },
+        style,
+      ]}
+    >
+      {loading ? (
+        <ActivityIndicator color={color} size="small" />
+      ) : (
+        <View style={styles.contentRow}>
+          {icon ? <View style={styles.iconContainer}>{icon}</View> : null}
+          <Text
+            style={[
+              styles.title,
+              {
+                color: disabled ? Colors.textMuted : color,
+                fontSize: Typography.button.fontSize * settings.textScaleMultiplier,
+              },
+              textStyle,
+            ]}
+            numberOfLines={1}
+          >
+            {title}
+          </Text>
+        </View>
+      )}
+    </Pressable>
   );
 };
 
 const styles = StyleSheet.create({
-  outerContainer: {
+  button: {
     width: '100%',
-    position: 'relative',
     minHeight: Spacing.touchTargetMin,
-  },
-  bevel: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    top: Shadows.buttonBevel,
-  },
-  surface: {
-    width: '100%',
+    borderRadius: Radius.full,
+    borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 20,
-    borderWidth: 2,
+    paddingHorizontal: 18,
+    ...Shadows.subtle,
   },
   contentRow: {
     flexDirection: 'row',
@@ -146,5 +121,6 @@ const styles = StyleSheet.create({
   },
   title: {
     ...Typography.button,
+    fontWeight: '700',
   },
 });

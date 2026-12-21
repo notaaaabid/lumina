@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -7,9 +7,9 @@ import {
   Pressable,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, Radius, Typography, Shadows, Spacing } from '../../../constants/theme';
+import { Colors, Radius, Typography, Shadows } from '../../../constants/theme';
 import { Header } from '../../../components/navigation/Header';
 import { FilterChips } from '../../../components/navigation/FilterChips';
 import { EmptyState } from '../../../components/common/EmptyState';
@@ -18,9 +18,23 @@ import { useAccessibility } from '../../../context/AccessibilityContext';
 import { NotificationCategory, NotificationItem } from '../../../types';
 
 export default function NotificationsScreen() {
-  const { notifications, markAsRead, markAllAsRead, filterCategory } = useNotifications();
+  const {
+    notifications,
+    unreadCount,
+    refresh,
+    markAsRead,
+    markAllAsRead,
+    clearNotification,
+    filterCategory,
+  } = useNotifications();
   const [selectedCat, setSelectedCat] = useState<NotificationCategory>('ALL');
   const { settings } = useAccessibility();
+
+  useFocusEffect(
+    useCallback(() => {
+      refresh().catch(() => {});
+    }, [refresh])
+  );
 
   const categoryOptions = [
     { id: 'ALL', label: 'All' },
@@ -36,8 +50,10 @@ export default function NotificationsScreen() {
     filterCategory(cat);
   };
 
-  const handleNotificationPress = (item: NotificationItem) => {
-    markAsRead(item.id);
+  const handleNotificationPress = async (item: NotificationItem) => {
+    if (!item.read) {
+      await markAsRead(item.id);
+    }
     if (item.deepLinkRoute) {
       router.push(item.deepLinkRoute as any);
     }
@@ -49,14 +65,16 @@ export default function NotificationsScreen() {
         title="Notifications"
         showBack
         rightAction={
-          <Pressable
-            onPress={markAllAsRead}
-            style={styles.markAllBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Mark all notifications as read"
-          >
-            <Text style={styles.markAllText}>Mark read</Text>
-          </Pressable>
+          unreadCount > 0 ? (
+            <Pressable
+              onPress={markAllAsRead}
+              style={styles.markAllBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Mark all notifications as read"
+            >
+              <Text style={styles.markAllText}>Mark All Read</Text>
+            </Pressable>
+          ) : undefined
         }
       />
 
@@ -71,8 +89,12 @@ export default function NotificationsScreen() {
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         {notifications.length === 0 ? (
           <EmptyState
-            title="All caught up!"
-            message="No unread notifications in this category."
+            title="No notifications yet"
+            message={
+              selectedCat === 'ALL'
+                ? 'Updates for your assignments, unlocked achievements, milestones, and teacher sessions will appear here.'
+                : 'No notifications in this category right now.'
+            }
           />
         ) : (
           notifications.map((item) => (
@@ -106,6 +128,38 @@ export default function NotificationsScreen() {
 
                 <Text style={styles.messageText}>{item.message}</Text>
                 <Text style={styles.timestamp}>{item.timestamp}</Text>
+
+                <View style={styles.actionsRow}>
+                  {!item.read ? (
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation?.();
+                        void markAsRead(item.id);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Mark "${item.title}" as read`}
+                      style={styles.actionPill}
+                    >
+                      <Ionicons name="checkmark-outline" size={14} color={Colors.ink} />
+                      <Text style={styles.actionPillText}>Mark as Read</Text>
+                    </Pressable>
+                  ) : null}
+
+                  <Pressable
+                    onPress={(e) => {
+                      e.stopPropagation?.();
+                      void clearNotification(item.id);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Clear "${item.title}"`}
+                    style={[styles.actionPill, styles.clearPill]}
+                  >
+                    <Ionicons name="close-outline" size={14} color={Colors.textSecondary} />
+                    <Text style={[styles.actionPillText, { color: Colors.textSecondary }]}>
+                      Clear
+                    </Text>
+                  </Pressable>
+                </View>
               </View>
             </Pressable>
           ))
@@ -118,23 +172,23 @@ export default function NotificationsScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
   },
   markAllBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
     borderRadius: Radius.full,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: Colors.border,
   },
   markAllText: {
     ...Typography.caption,
-    color: Colors.blue,
+    color: Colors.ink,
     fontWeight: '700',
   },
   filterWrap: {
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.divider,
+    paddingVertical: 4,
   },
   scrollContent: {
     padding: 16,
@@ -146,14 +200,15 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: Radius.xl,
     padding: 16,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 12,
-    ...Shadows.subtle,
+    ...Shadows.card,
   },
   notifCardUnread: {
-    borderColor: Colors.primary,
-    backgroundColor: '#FAFEF8',
+    borderColor: Colors.ink,
+    borderWidth: 1.5,
+    backgroundColor: Colors.lavenderSoft,
   },
   iconCircle: {
     width: 44,
@@ -169,14 +224,14 @@ const styles = StyleSheet.create({
   },
   title: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     flex: 1,
   },
   unreadDot: {
     width: 8,
     height: 8,
     borderRadius: Radius.full,
-    backgroundColor: Colors.primary,
+    backgroundColor: Colors.lavenderDark,
     marginLeft: 6,
   },
   messageText: {
@@ -190,5 +245,31 @@ const styles = StyleSheet.create({
     color: Colors.textMuted,
     fontSize: 10,
     marginTop: 6,
+  },
+  actionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 10,
+  },
+  actionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: Radius.full,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  clearPill: {
+    backgroundColor: Colors.surfaceMuted,
+  },
+  actionPillText: {
+    ...Typography.small,
+    color: Colors.ink,
+    fontWeight: '700',
+    fontSize: 11,
   },
 });

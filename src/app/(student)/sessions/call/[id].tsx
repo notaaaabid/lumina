@@ -150,11 +150,12 @@ export default function LiveKitVideoCallScreen() {
             size="large"
             style={{ width: '100%', maxWidth: 320, marginTop: 24 }}
           />
-          <SecondaryButton
-            title="Leave Consultation"
+          <PrimaryButton
+            title="Leave Session"
             onPress={() => router.replace('/(student)/teachers')}
+            variant="red"
             size="large"
-            style={{ width: '100%', maxWidth: 320, marginTop: 10 }}
+            style={{ width: '100%', maxWidth: 320, marginTop: 10, backgroundColor: '#DC2626', borderColor: '#B91C1C' }}
           />
         </View>
       </SafeAreaView>
@@ -342,6 +343,7 @@ export default function LiveKitVideoCallScreen() {
         confirmLabel="Leave Call"
         cancelLabel="Stay in Call"
         confirmVariant="red"
+        confirmStyle={{ backgroundColor: '#DC2626', borderColor: '#B91C1C' }}
         icon="call-outline"
         iconColor={Colors.red}
         onConfirm={handleEndCallConfirm}
@@ -354,7 +356,7 @@ export default function LiveKitVideoCallScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#1E1E24',
+    backgroundColor: Colors.ink,
     justifyContent: 'space-between',
   },
   topBar: {
@@ -557,9 +559,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#4A4B56',
   },
   controlBtnActive: {
-    backgroundColor: Colors.tealLight,
+    backgroundColor: Colors.lavender,
     borderWidth: 2,
-    borderColor: Colors.teal,
+    borderColor: '#FFFFFF',
   },
   controlLabel: {
     ...Typography.small,

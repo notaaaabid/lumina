@@ -9,9 +9,9 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, Radius, Typography, Shadows, Spacing } from '../../constants/theme';
+import { Colors, Radius, Typography, Shadows } from '../../constants/theme';
 import { PrimaryButton } from '../../components/common/PrimaryButton';
-import { SecondaryButton } from '../../components/common/SecondaryButton';
+import { HighlightText } from '../../components/common/HighlightText';
 import { useAuth } from '../../context/AuthContext';
 import { useAccessibility } from '../../context/AccessibilityContext';
 import { useToast } from '../../context/ToastContext';
@@ -37,14 +37,13 @@ export default function StudentSetupScreen() {
   const [selectedSubjects, setSelectedSubjects] = useState<SubjectId[]>(['math', 'english']);
 
   const { updateStudentProfile } = useAuth();
-  const { settings, setTextSize, toggleSimpleInterface, toggleReducedAnimation } = useAccessibility();
+  const { settings, setTextSize, toggleSoundEffects, toggleHapticFeedback } = useAccessibility();
   const { showSuccess } = useToast();
 
   const handleNext = async () => {
     if (currentStep < totalSteps) {
       setCurrentStep((prev) => prev + 1);
     } else {
-      // Complete setup
       await updateStudentProfile({
         dailyGoalMinutes: selectedGoal,
         favoriteSubjects: selectedSubjects,
@@ -84,10 +83,10 @@ export default function StudentSetupScreen() {
       <View style={styles.topBar}>
         {currentStep > 1 ? (
           <Pressable onPress={handleBack} style={styles.backBtn} accessibilityLabel="Back">
-            <Ionicons name="arrow-back" size={22} color={Colors.textPrimary} />
+            <Ionicons name="chevron-back" size={22} color={Colors.ink} />
           </Pressable>
         ) : (
-          <View style={{ width: 40 }} />
+          <View style={{ width: 44 }} />
         )}
 
         <View style={styles.stepIndicator}>
@@ -105,11 +104,11 @@ export default function StudentSetupScreen() {
         </View>
 
         <Pressable
-          onPress={() => router.replace('/(student)/home')}
-          style={styles.skipBtn}
-          accessibilityLabel="Skip setup"
+          onPress={() => router.replace('/(student)/assessment')}
+          style={styles.skipPill}
+          accessibilityLabel="Continue to onboarding assessment"
         >
-          <Text style={styles.skipText}>Skip</Text>
+          <Text style={styles.skipText}>Skip setup</Text>
         </Pressable>
       </View>
 
@@ -117,7 +116,14 @@ export default function StudentSetupScreen() {
         {/* Step 1: Avatar Selection */}
         {currentStep === 1 && (
           <View style={styles.stepContainer}>
-            <Text style={styles.stepTitle}>Choose your companion avatar</Text>
+            <HighlightText
+              prefix="Choose your "
+              highlight="avatar"
+              highlightColor={Colors.lavender}
+              fontSize={26}
+              align="center"
+              style={{ marginBottom: 8 }}
+            />
             <Text style={styles.stepSubtitle}>
               Pick a friendly icon that represents your learning spirit.
             </Text>
@@ -142,7 +148,15 @@ export default function StudentSetupScreen() {
         {/* Step 2: Learning Preferences */}
         {currentStep === 2 && (
           <View style={styles.stepContainer}>
-            <Text style={styles.stepTitle}>How do you learn best?</Text>
+            <HighlightText
+              prefix="How do you "
+              highlight="learn"
+              suffix=" best?"
+              highlightColor={Colors.butter}
+              fontSize={26}
+              align="center"
+              style={{ marginBottom: 8 }}
+            />
             <Text style={styles.stepSubtitle}>
               Lumina customizes every lesson to match your comfort.
             </Text>
@@ -151,19 +165,17 @@ export default function StudentSetupScreen() {
               onPress={() => setVisualAids(!visualAids)}
               style={[styles.toggleCard, visualAids && styles.toggleCardActive]}
             >
-              <Ionicons
-                name="image"
-                size={24}
-                color={visualAids ? Colors.primaryDark : Colors.textSecondary}
-              />
+              <View style={[styles.toggleIconBox, { backgroundColor: Colors.skyLight }]}>
+                <Ionicons name="image" size={22} color={Colors.skyDark} />
+              </View>
               <View style={styles.toggleTextCol}>
                 <Text style={styles.toggleTitle}>Visual Pictures & Color Blocks</Text>
                 <Text style={styles.toggleDesc}>Show visual diagrams and icons alongside words</Text>
               </View>
               <Ionicons
-                name={visualAids ? 'checkbox' : 'square-outline'}
+                name={visualAids ? 'checkmark-circle' : 'ellipse-outline'}
                 size={24}
-                color={visualAids ? Colors.primary : Colors.textMuted}
+                color={visualAids ? Colors.ink : Colors.textMuted}
               />
             </Pressable>
 
@@ -171,19 +183,17 @@ export default function StudentSetupScreen() {
               onPress={() => setAudioPrompt(!audioPrompt)}
               style={[styles.toggleCard, audioPrompt && styles.toggleCardActive]}
             >
-              <Ionicons
-                name="volume-high"
-                size={24}
-                color={audioPrompt ? Colors.primaryDark : Colors.textSecondary}
-              />
+              <View style={[styles.toggleIconBox, { backgroundColor: Colors.lavenderLight }]}>
+                <Ionicons name="volume-high" size={22} color={Colors.lavenderDark} />
+              </View>
               <View style={styles.toggleTextCol}>
                 <Text style={styles.toggleTitle}>Audio Prompts & Read-Aloud</Text>
                 <Text style={styles.toggleDesc}>Offer gentle read-aloud buttons for all text</Text>
               </View>
               <Ionicons
-                name={audioPrompt ? 'checkbox' : 'square-outline'}
+                name={audioPrompt ? 'checkmark-circle' : 'ellipse-outline'}
                 size={24}
-                color={audioPrompt ? Colors.primary : Colors.textMuted}
+                color={audioPrompt ? Colors.ink : Colors.textMuted}
               />
             </Pressable>
           </View>
@@ -192,12 +202,18 @@ export default function StudentSetupScreen() {
         {/* Step 3: Accessibility Settings */}
         {currentStep === 3 && (
           <View style={styles.stepContainer}>
-            <Text style={styles.stepTitle}>Sensory & Display Comfort</Text>
+            <HighlightText
+              prefix="Sensory "
+              highlight="comfort"
+              highlightColor={Colors.mint}
+              fontSize={26}
+              align="center"
+              style={{ marginBottom: 8 }}
+            />
             <Text style={styles.stepSubtitle}>
-              Customize text size, simplified interface, and animations.
+              Customize text size, gentle sound chimes, and haptic feedback.
             </Text>
 
-            {/* Text Size */}
             <Text style={styles.sectionLabel}>TEXT SIZE</Text>
             <View style={styles.textSizeRow}>
               {(['STANDARD', 'LARGE', 'EXTRA_LARGE'] as const).map((size) => {
@@ -211,7 +227,7 @@ export default function StudentSetupScreen() {
                     <Text
                       style={[
                         styles.textSizeBtnText,
-                        isSelected && { color: Colors.primaryDark, fontWeight: '800' },
+                        isSelected && { color: '#FFFFFF', fontWeight: '800' },
                       ]}
                     >
                       {size === 'STANDARD' ? 'Normal' : size === 'LARGE' ? 'Large' : 'Extra Lg'}
@@ -221,47 +237,43 @@ export default function StudentSetupScreen() {
               })}
             </View>
 
-            {/* Simple Interface Mode */}
             <Pressable
-              onPress={toggleSimpleInterface}
-              style={[styles.toggleCard, settings.simpleInterface && styles.toggleCardActive]}
+              onPress={toggleSoundEffects}
+              style={[styles.toggleCard, settings.soundEnabled && styles.toggleCardActive]}
             >
-              <Ionicons
-                name="sparkles-outline"
-                size={24}
-                color={settings.simpleInterface ? Colors.primaryDark : Colors.textSecondary}
-              />
+              <View style={[styles.toggleIconBox, { backgroundColor: Colors.lavenderLight }]}>
+                <Ionicons name="volume-medium-outline" size={22} color={Colors.lavenderDark} />
+              </View>
               <View style={styles.toggleTextCol}>
-                <Text style={styles.toggleTitle}>Simple Interface Mode</Text>
+                <Text style={styles.toggleTitle}>Sound Effects & Chimes</Text>
                 <Text style={styles.toggleDesc}>
-                  Removes visual clutter, extra badges, and increases breathing room
+                  Plays gentle sounds for correct answers, achievements and learning milestones.
                 </Text>
               </View>
               <Ionicons
-                name={settings.simpleInterface ? 'checkbox' : 'square-outline'}
+                name={settings.soundEnabled ? 'checkmark-circle' : 'ellipse-outline'}
                 size={24}
-                color={settings.simpleInterface ? Colors.primary : Colors.textMuted}
+                color={settings.soundEnabled ? Colors.ink : Colors.textMuted}
               />
             </Pressable>
 
-            {/* Reduced Animation */}
             <Pressable
-              onPress={toggleReducedAnimation}
-              style={[styles.toggleCard, settings.reducedAnimation && styles.toggleCardActive]}
+              onPress={toggleHapticFeedback}
+              style={[styles.toggleCard, settings.hapticsEnabled && styles.toggleCardActive]}
             >
-              <Ionicons
-                name="pause-circle-outline"
-                size={24}
-                color={settings.reducedAnimation ? Colors.primaryDark : Colors.textSecondary}
-              />
+              <View style={[styles.toggleIconBox, { backgroundColor: Colors.mintLight }]}>
+                <Ionicons name="phone-portrait-outline" size={22} color={Colors.mintDark} />
+              </View>
               <View style={styles.toggleTextCol}>
-                <Text style={styles.toggleTitle}>Reduced Animation</Text>
-                <Text style={styles.toggleDesc}>Minimizes screen motion and pulsing effects</Text>
+                <Text style={styles.toggleTitle}>Haptic Feedback</Text>
+                <Text style={styles.toggleDesc}>
+                  Provides gentle vibrations for learning interactions and achievements.
+                </Text>
               </View>
               <Ionicons
-                name={settings.reducedAnimation ? 'checkbox' : 'square-outline'}
+                name={settings.hapticsEnabled ? 'checkmark-circle' : 'ellipse-outline'}
                 size={24}
-                color={settings.reducedAnimation ? Colors.primary : Colors.textMuted}
+                color={settings.hapticsEnabled ? Colors.ink : Colors.textMuted}
               />
             </Pressable>
           </View>
@@ -270,7 +282,14 @@ export default function StudentSetupScreen() {
         {/* Step 4: Daily Goal */}
         {currentStep === 4 && (
           <View style={styles.stepContainer}>
-            <Text style={styles.stepTitle}>Pick a calm daily goal</Text>
+            <HighlightText
+              prefix="Pick a calm "
+              highlight="daily goal"
+              highlightColor={Colors.orchid}
+              fontSize={26}
+              align="center"
+              style={{ marginBottom: 8 }}
+            />
             <Text style={styles.stepSubtitle}>
               You can always adjust this later. There is never any penalty for missed goals!
             </Text>
@@ -284,15 +303,13 @@ export default function StudentSetupScreen() {
                   style={[styles.goalCard, isSelected && styles.goalCardActive]}
                 >
                   <View style={styles.goalInfo}>
-                    <Text style={[styles.goalLabel, isSelected && { color: Colors.primaryDark }]}>
-                      {opt.label}
-                    </Text>
+                    <Text style={styles.goalLabel}>{opt.label}</Text>
                     <Text style={styles.goalDesc}>{opt.desc}</Text>
                   </View>
                   <Ionicons
-                    name={isSelected ? 'radio-button-on' : 'radio-button-off'}
-                    size={22}
-                    color={isSelected ? Colors.primary : Colors.textMuted}
+                    name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
+                    size={24}
+                    color={isSelected ? Colors.ink : Colors.textMuted}
                   />
                 </Pressable>
               );
@@ -303,33 +320,41 @@ export default function StudentSetupScreen() {
         {/* Step 5: Subjects of Interest */}
         {currentStep === 5 && (
           <View style={styles.stepContainer}>
-            <Text style={styles.stepTitle}>Which subjects excite you?</Text>
+            <HighlightText
+              prefix="Subjects that "
+              highlight="excite"
+              suffix=" you"
+              highlightColor={Colors.butter}
+              fontSize={26}
+              align="center"
+              style={{ marginBottom: 8 }}
+            />
             <Text style={styles.stepSubtitle}>
               Select the topics you would like to explore first.
             </Text>
 
             <View style={styles.subjectList}>
               {[
-                { id: 'math' as SubjectId, label: 'Mathematics', color: Colors.blue, icon: 'calculator' },
-                { id: 'english' as SubjectId, label: 'English & Literacy', color: Colors.purple, icon: 'book' },
-                { id: 'general' as SubjectId, label: 'General Knowledge', color: Colors.yellowDark, icon: 'compass' },
-                { id: 'lifeskills' as SubjectId, label: 'Life Skills & Routine', color: Colors.orange, icon: 'heart' },
+                { id: 'math' as SubjectId, label: 'Mathematics', bg: Colors.skyLight, iconColor: Colors.skyDark, icon: 'calculator' },
+                { id: 'english' as SubjectId, label: 'English & Literacy', bg: Colors.lavenderLight, iconColor: Colors.lavenderDark, icon: 'book' },
+                { id: 'general' as SubjectId, label: 'General Knowledge', bg: Colors.butterLight, iconColor: Colors.butterDark, icon: 'compass' },
+                { id: 'lifeskills' as SubjectId, label: 'Life Skills & Routine', bg: Colors.peachLight, iconColor: Colors.peachDark, icon: 'heart' },
               ].map((sub) => {
                 const isSelected = selectedSubjects.includes(sub.id);
                 return (
                   <Pressable
                     key={sub.id}
                     onPress={() => toggleSubject(sub.id)}
-                    style={[styles.subjectCard, isSelected && { borderColor: sub.color, borderWidth: 2.5 }]}
+                    style={[styles.subjectCard, isSelected && styles.subjectCardSelected]}
                   >
-                    <View style={[styles.subjectIcon, { backgroundColor: sub.color + '20' }]}>
-                      <Ionicons name={sub.icon as any} size={24} color={sub.color} />
+                    <View style={[styles.subjectIcon, { backgroundColor: sub.bg }]}>
+                      <Ionicons name={sub.icon as any} size={22} color={sub.iconColor} />
                     </View>
                     <Text style={styles.subjectCardText}>{sub.label}</Text>
                     <Ionicons
                       name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
-                      size={22}
-                      color={isSelected ? sub.color : Colors.textMuted}
+                      size={24}
+                      color={isSelected ? Colors.ink : Colors.textMuted}
                     />
                   </Pressable>
                 );
@@ -342,9 +367,10 @@ export default function StudentSetupScreen() {
       {/* Bottom Navigation Bar */}
       <View style={styles.bottomBar}>
         <PrimaryButton
-          title={currentStep === totalSteps ? 'START INITIAL ASSESSMENT' : 'CONTINUE'}
+          title={currentStep === totalSteps ? 'Start Initial Assessment' : 'Continue'}
           onPress={handleNext}
           size="large"
+          trailingIcon={<Ionicons name="arrow-forward" size={18} color="#FFFFFF" />}
         />
       </View>
     </SafeAreaView>
@@ -354,7 +380,7 @@ export default function StudentSetupScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
     justifyContent: 'space-between',
   },
   topBar: {
@@ -363,17 +389,17 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 10,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
   },
   backBtn: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#F3F4F6',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: Colors.border,
+    ...Shadows.subtle,
   },
   stepIndicator: {
     alignItems: 'center',
@@ -383,26 +409,32 @@ const styles = StyleSheet.create({
   stepText: {
     ...Typography.small,
     color: Colors.textSecondary,
-    marginBottom: 4,
+    marginBottom: 6,
     fontWeight: '700',
   },
   progressBar: {
     width: 140,
     height: 6,
-    backgroundColor: '#EBEBEB',
+    backgroundColor: '#E5E2F0',
     borderRadius: Radius.full,
     overflow: 'hidden',
   },
   progressFill: {
     height: '100%',
-    backgroundColor: Colors.primary,
+    backgroundColor: Colors.ink,
+    borderRadius: Radius.full,
   },
-  skipBtn: {
-    padding: 8,
+  skipPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: Radius.full,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: Colors.border,
   },
   skipText: {
     ...Typography.caption,
-    color: Colors.textMuted,
+    color: Colors.ink,
     fontWeight: '700',
   },
   scrollContent: {
@@ -412,12 +444,6 @@ const styles = StyleSheet.create({
   stepContainer: {
     width: '100%',
     maxWidth: 440,
-  },
-  stepTitle: {
-    ...Typography.heading,
-    color: Colors.textPrimary,
-    textAlign: 'center',
-    marginBottom: 8,
   },
   stepSubtitle: {
     ...Typography.body,
@@ -430,41 +456,49 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'center',
-    gap: 16,
+    gap: 14,
   },
   avatarBox: {
     width: 76,
     height: 76,
     borderRadius: Radius.xl,
     backgroundColor: '#FFFFFF',
-    borderWidth: 2,
-    borderColor: '#E5E5E5',
+    borderWidth: 1.5,
+    borderColor: Colors.border,
     alignItems: 'center',
     justifyContent: 'center',
     ...Shadows.subtle,
   },
   avatarBoxSelected: {
-    borderColor: Colors.primary,
-    backgroundColor: '#F0F9ED',
-    borderWidth: 3,
+    borderColor: Colors.ink,
+    backgroundColor: Colors.lavenderLight,
+    borderWidth: 2,
   },
   avatarEmoji: {
-    fontSize: 38,
+    fontSize: 36,
   },
   toggleCard: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.lg,
+    borderRadius: Radius.xl,
     padding: 16,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 12,
-    ...Shadows.subtle,
+    ...Shadows.card,
   },
   toggleCardActive: {
-    borderColor: Colors.primary,
-    backgroundColor: '#F8FCF5',
+    borderColor: Colors.ink,
+    borderWidth: 1.5,
+    backgroundColor: '#FFFFFF',
+  },
+  toggleIconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: Radius.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   toggleTextCol: {
     flex: 1,
@@ -472,7 +506,7 @@ const styles = StyleSheet.create({
   },
   toggleTitle: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   toggleDesc: {
     ...Typography.caption,
@@ -495,42 +529,43 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#FFFFFF',
     paddingVertical: 12,
-    borderRadius: Radius.md,
+    borderRadius: Radius.full,
     alignItems: 'center',
     borderWidth: 1.5,
     borderColor: Colors.border,
   },
   textSizeBtnActive: {
-    borderColor: Colors.primary,
-    backgroundColor: '#F0F9ED',
+    borderColor: Colors.ink,
+    backgroundColor: Colors.ink,
   },
   textSizeBtnText: {
     ...Typography.caption,
     fontWeight: '700',
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   goalCard: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.lg,
+    borderRadius: Radius.xl,
     padding: 16,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 12,
-    ...Shadows.subtle,
+    ...Shadows.card,
   },
   goalCardActive: {
-    borderColor: Colors.primary,
-    backgroundColor: '#F8FCF5',
+    borderColor: Colors.ink,
+    borderWidth: 1.5,
+    backgroundColor: Colors.lavenderSoft,
   },
   goalInfo: {
     flex: 1,
   },
   goalLabel: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   goalDesc: {
     ...Typography.caption,
@@ -544,30 +579,33 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.lg,
+    borderRadius: Radius.xl,
     padding: 14,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
-    ...Shadows.subtle,
+    ...Shadows.card,
+  },
+  subjectCardSelected: {
+    borderColor: Colors.ink,
+    borderWidth: 1.5,
+    backgroundColor: Colors.lavenderSoft,
   },
   subjectIcon: {
     width: 44,
     height: 44,
-    borderRadius: Radius.md,
+    borderRadius: Radius.lg,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
   },
   subjectCardText: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     flex: 1,
   },
   bottomBar: {
     paddingHorizontal: 20,
     paddingVertical: 14,
-    backgroundColor: '#FFFFFF',
-    borderTopWidth: 1,
-    borderTopColor: Colors.border,
+    backgroundColor: Colors.background,
   },
 });

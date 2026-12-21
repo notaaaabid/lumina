@@ -1,7 +1,36 @@
-import React from 'react';
-import { Stack } from 'expo-router';
+import React, { useEffect } from 'react';
+import { Redirect, Stack } from 'expo-router';
+import { useAuth } from '../../context/AuthContext';
+import { learningService } from '../../services/learning/learningService';
 
 export default function StudentStackLayout() {
+  const { isLoaded, isInitialized, isSignedIn, session, user, role, teacherProfile } = useAuth();
+
+  useEffect(() => {
+    if (!isLoaded || !isInitialized || !isSignedIn || !user?.id || role !== 'STUDENT') return;
+    learningService.recordQualifyingAppOpen(user.id).catch(() => {});
+  }, [isLoaded, isInitialized, isSignedIn, user?.id, role]);
+
+  if (!isLoaded || !isInitialized) {
+    return null;
+  }
+
+  if (role === 'ADMIN') {
+    return <Redirect href="/(auth)/login" />;
+  }
+
+  if (!isSignedIn || !session) {
+    return <Redirect href="/(auth)/welcome" />;
+  }
+
+  if (role === 'TEACHER') {
+    return (
+      <Redirect
+        href={teacherProfile ? '/(teacher)/dashboard' : '/(teacher)/onboarding'}
+      />
+    );
+  }
+
   return (
     <Stack
       initialRouteName="(tabs)"

@@ -10,15 +10,17 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, Radius, Typography, Shadows, Spacing } from '../../../constants/theme';
+import { Colors, Radius, Typography, Shadows } from '../../../constants/theme';
 import { Header } from '../../../components/navigation/Header';
 import { StatusBadge } from '../../../components/common/StatusBadge';
 import { FilterChips } from '../../../components/navigation/FilterChips';
 import { EmptyState } from '../../../components/common/EmptyState';
 import { ProgressBar } from '../../../components/learning/ProgressBar';
+import { HighlightText } from '../../../components/common/HighlightText';
 import { useAuth } from '../../../context/AuthContext';
 import { useAccessibility } from '../../../context/AccessibilityContext';
-import { assignmentService } from '../../../services/assignments/assignmentService';
+import { assignmentService, isAssignmentVerifiedCompleted } from '../../../services/assignments/assignmentService';
+import { XP_REWARD_RULES } from '../../../services/rewards/xpService';
 import { StudentAssignment } from '../../../types';
 
 export default function StudentAssignmentsScreen() {
@@ -79,17 +81,17 @@ export default function StudentAssignmentsScreen() {
     return true;
   });
 
-  const getSubjectColor = (subId: string) => {
+  const getSubjectPastel = (subId: string) => {
     switch (subId) {
       case 'math':
-        return Colors.blue;
+        return { bg: Colors.skyLight, text: Colors.skyDark, bar: Colors.sky };
       case 'english':
-        return Colors.purple;
+        return { bg: Colors.lavenderLight, text: Colors.lavenderDark, bar: Colors.lavender };
       case 'lifeskills':
-        return Colors.orange;
+        return { bg: Colors.peachLight, text: Colors.peachDark, bar: Colors.peach };
       case 'general':
       default:
-        return Colors.yellowDark;
+        return { bg: Colors.butterLight, text: Colors.butterDark, bar: Colors.butter };
     }
   };
 
@@ -116,49 +118,57 @@ export default function StudentAssignmentsScreen() {
         showNotificationBell
       />
 
-      {/* Filter Tabs */}
-      <View style={styles.filterWrap}>
-        <FilterChips
-          options={filterOptions}
-          selectedId={selectedFilter}
-          onSelect={(id) => setSelectedFilter(id as any)}
-          style={{ paddingHorizontal: 0 }}
-        />
-      </View>
-
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.ink} />
         }
       >
-        {/* Calm encouragement banner */}
-        <View style={styles.bannerCard}>
-          <Ionicons name="sparkles" size={20} color={Colors.tealDark} style={{ marginRight: 10 }} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.bannerTitle}>Practice at your own calm pace</Text>
-            <Text style={styles.bannerSub}>
-              There are no harsh countdowns or penalties. Take as many sensory breaks as you need.
-            </Text>
-          </View>
-        </View>
+        <HighlightText
+          prefix="Your "
+          highlight="assignments"
+          highlightColor={Colors.butter}
+          fontSize={26}
+          style={{ marginBottom: 10 }}
+        />
+
+        <FilterChips
+          options={filterOptions}
+          selectedId={selectedFilter}
+          onSelect={(id) => setSelectedFilter(id as any)}
+          style={{ paddingHorizontal: 0, marginBottom: 12 }}
+        />
+
+        {/* Assignments List (Practice banner removed per requirement) */}
 
         {filtered.length === 0 ? (
           <EmptyState
-            title={loading ? 'Loading assignments...' : 'No assignments in this list'}
+            title={
+              loading
+                ? 'Loading assignments...'
+                : assignments.length === 0
+                ? 'No assignments yet'
+                : 'No assignments in this list'
+            }
             message={
               loading
-                ? 'Retrieving tasks assigned by your verified educators...'
-                : 'You are all caught up! Practice lessons or check back after your next consultation.'
+                ? 'Retrieving tasks assigned by your educators...'
+                : assignments.length === 0
+                ? 'Assignments from your teacher or admin will appear here once assigned.'
+                : 'Try switching filters or check back after new tasks are assigned.'
             }
           />
         ) : (
           filtered.map((item) => {
-            const subjectColor = getSubjectColor(item.subjectId);
+            const pastel = getSubjectPastel(item.subjectId);
             const progress = getProgressPercentage(item.status);
-            const isFinished =
-              item.status === 'COMPLETED' || item.status === 'REVIEWED' || item.status === 'SUBMITTED';
+            const isVerified = isAssignmentVerifiedCompleted(item);
+            const isPendingVerification =
+              item.status === 'SUBMITTED' ||
+              item.status === 'REVIEWED' ||
+              (item.status === 'COMPLETED' && !item.adminVerified);
+            const isFinished = isVerified || isPendingVerification;
 
             return (
               <Pressable
@@ -166,58 +176,65 @@ export default function StudentAssignmentsScreen() {
                 onPress={() => router.push(`/(student)/assignments/${item.id}` as any)}
                 style={styles.card}
               >
-                {/* Header Row: Subject Badge + Status + XP */}
                 <View style={styles.cardHeaderRow}>
-                  <View style={[styles.subjectPill, { backgroundColor: subjectColor + '15' }]}>
-                    <Text style={[styles.subjectPillText, { color: subjectColor }]}>
+                  <View style={[styles.subjectPill, { backgroundColor: pastel.bg }]}>
+                    <Text style={[styles.subjectPillText, { color: pastel.text }]}>
                       {item.subjectId.toUpperCase()}
                     </Text>
                   </View>
 
                   <View style={styles.headerRight}>
-                    <StatusBadge status={item.status} />
+                    <StatusBadge
+                      status={item.status}
+                      customLabel={
+                        isVerified
+                          ? 'Verified'
+                          : isPendingVerification
+                          ? 'Pending Verification'
+                          : item.status === 'REJECTED'
+                          ? 'Needs Revision'
+                          : undefined
+                      }
+                    />
                     <View style={styles.xpPill}>
-                      <Ionicons name="flash" size={12} color="#B58300" />
-                      <Text style={styles.xpText}>+{item.xpReward} XP</Text>
+                      <Ionicons name="flash" size={12} color={Colors.butterDark} />
+                      <Text style={styles.xpText}>
+                        +{item.xpReward || XP_REWARD_RULES.ASSIGNMENT_VERIFIED} XP
+                      </Text>
                     </View>
                   </View>
                 </View>
 
-                {/* Assignment Title */}
                 <Text
                   style={[
                     styles.title,
-                    { fontSize: Typography.heading.fontSize * 0.85 * settings.textScaleMultiplier },
+                    { fontSize: Typography.title.fontSize * 0.9 * settings.textScaleMultiplier },
                   ]}
                 >
                   {item.title}
                 </Text>
 
-                {/* Description */}
                 <Text style={styles.description} numberOfLines={2}>
                   {item.description}
                 </Text>
 
-                {/* Progress bar */}
                 <View style={styles.progressSection}>
                   <View style={styles.progressLabelRow}>
                     <Text style={styles.progressLabel}>Progress</Text>
                     <Text style={styles.progressPercent}>{progress}%</Text>
                   </View>
-                  <ProgressBar progressPercent={progress} color={subjectColor} height={6} />
+                  <ProgressBar progressPercent={progress} color={pastel.bar} height={6} />
                 </View>
 
-                {/* Feedback snippet if reviewed */}
                 {item.teacherFeedbackNotes ? (
                   <View style={styles.feedbackSnippet}>
-                    <Ionicons name="chatbubble-ellipses" size={14} color={Colors.tealDark} style={{ marginRight: 6 }} />
+                    <Ionicons name="chatbubble-ellipses" size={14} color={Colors.lavenderDark} style={{ marginRight: 6 }} />
                     <Text style={styles.feedbackSnippetText} numberOfLines={1}>
                       Teacher Feedback: "{item.teacherFeedbackNotes}"
                     </Text>
                   </View>
                 ) : null}
 
-                {/* Footer Info: Teacher & Due Date & Button */}
                 <View style={styles.footerRow}>
                   <View style={styles.teacherMeta}>
                     <Ionicons name="person-circle-outline" size={18} color={Colors.textSecondary} />
@@ -230,7 +247,6 @@ export default function StudentAssignmentsScreen() {
                   </View>
                 </View>
 
-                {/* Action CTA Button */}
                 <View style={styles.ctaRow}>
                   <Pressable
                     onPress={() => router.push(`/(student)/assignments/${item.id}` as any)}
@@ -242,13 +258,15 @@ export default function StudentAssignmentsScreen() {
                     <Text
                       style={[
                         styles.actionBtnText,
-                        isFinished && { color: Colors.textPrimary },
+                        isFinished && { color: Colors.ink },
                       ]}
                     >
-                      {item.status === 'REVIEWED'
-                        ? 'View Teacher Feedback 💬'
-                        : item.status === 'SUBMITTED'
-                        ? 'View Submitted Work ✓'
+                      {isVerified
+                        ? 'Verified & Completed ✓'
+                        : isPendingVerification
+                        ? 'Awaiting Admin Verification'
+                        : item.status === 'REJECTED'
+                        ? 'Needs Revision →'
                         : item.status === 'IN_PROGRESS'
                         ? 'Continue Task →'
                         : 'Start Assignment →'}
@@ -267,48 +285,19 @@ export default function StudentAssignmentsScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
-  },
-  filterWrap: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
+    backgroundColor: Colors.background,
   },
   scrollContent: {
     padding: 16,
-    paddingBottom: 40,
-  },
-  bannerCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: Colors.tealLight,
-    padding: 14,
-    borderRadius: Radius.lg,
-    borderWidth: 1.5,
-    borderColor: '#BFEFEB',
-    marginBottom: 16,
-  },
-  bannerTitle: {
-    ...Typography.caption,
-    fontWeight: '800',
-    color: Colors.tealDark,
-  },
-  bannerSub: {
-    ...Typography.small,
-    color: Colors.textSecondary,
-    fontSize: 11,
-    lineHeight: 16,
-    marginTop: 2,
+    paddingBottom: 32,
   },
   card: {
     backgroundColor: '#FFFFFF',
     borderRadius: Radius.xl,
     padding: 18,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
-    marginBottom: 16,
+    marginBottom: 14,
     ...Shadows.card,
   },
   cardHeaderRow: {
@@ -326,7 +315,7 @@ const styles = StyleSheet.create({
     ...Typography.small,
     fontSize: 10,
     fontWeight: '800',
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
   },
   headerRight: {
     flexDirection: 'row',
@@ -336,21 +325,21 @@ const styles = StyleSheet.create({
   xpPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFF8D9',
+    backgroundColor: Colors.butterLight,
     paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingVertical: 4,
     borderRadius: Radius.full,
   },
   xpText: {
     ...Typography.small,
     fontWeight: '800',
-    color: '#8A6200',
+    color: Colors.butterDark,
     marginLeft: 3,
     fontSize: 11,
   },
   title: {
     ...Typography.title,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 6,
   },
   description: {
@@ -374,21 +363,21 @@ const styles = StyleSheet.create({
   },
   progressPercent: {
     ...Typography.small,
-    color: Colors.textPrimary,
-    fontWeight: '700',
+    color: Colors.ink,
+    fontWeight: '800',
     fontSize: 11,
   },
   feedbackSnippet: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.tealLight,
+    backgroundColor: Colors.lavenderLight,
     padding: 10,
     borderRadius: Radius.md,
     marginBottom: 12,
   },
   feedbackSnippetText: {
     ...Typography.small,
-    color: Colors.tealDark,
+    color: Colors.lavenderDark,
     fontSize: 11,
     flex: 1,
   },
@@ -423,16 +412,16 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   actionBtn: {
-    paddingVertical: 10,
-    borderRadius: Radius.lg,
+    paddingVertical: 11,
+    borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',
   },
   actionBtnPrimary: {
-    backgroundColor: Colors.primary,
+    backgroundColor: Colors.ink,
   },
   actionBtnOutline: {
-    backgroundColor: '#F3F4F6',
+    backgroundColor: Colors.surfaceMuted,
     borderWidth: 1,
     borderColor: Colors.border,
   },

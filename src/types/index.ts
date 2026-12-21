@@ -3,7 +3,7 @@
 // "Learn at your own pace."
 // ============================================================================
 
-export type UserRole = 'STUDENT' | 'TEACHER';
+export type UserRole = 'STUDENT' | 'TEACHER' | 'ADMIN';
 
 export type AccountStatus =
   | 'ACTIVE'
@@ -31,13 +31,61 @@ export interface User {
   lastLoginAt: string;
 }
 
+export type LearningLevel = 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
+
+export type XPRewardType =
+  | 'LESSON_COMPLETION'
+  | 'ASSESSMENT_COMPLETION'
+  | 'PERFECT_TEST_BONUS'
+  | 'ASSIGNMENT_VERIFIED'
+  | 'SUBJECT_LEVEL_COMPLETION'
+  | 'ACHIEVEMENT_UNLOCK'
+  | 'STREAK_MILESTONE';
+
+export interface XPTransaction {
+  id: string;
+  userId: string;
+  type: XPRewardType;
+  referenceKey: string;
+  amount: number;
+  description: string;
+  createdAt: string;
+}
+
+export interface LearningActivitySession {
+  id: string;
+  userId: string;
+  activityType: 'LESSON' | 'ASSESSMENT' | 'ACTIVITY';
+  referenceId: string;
+  subjectId?: SubjectId;
+  startedAt: string;
+  endedAt: string;
+  durationSeconds: number;
+  dateKey: string; // YYYY-MM-DD in student's configured local timezone
+  timezone: string;
+}
+
 export interface StudentProfile {
   userId: string;
-  learningLevel: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
+  learningLevel: LearningLevel;
+  unlockedLevels?: LearningLevel[];
+  completedLevels?: LearningLevel[];
+  learningJourneyCompleted?: boolean;
+  subjectLevels?: Record<SubjectId, LearningLevel>;
+  onboardingAssessmentCompleted?: boolean;
+  onboardingAssessmentResult?: AssessmentResult;
   dailyGoalMinutes: number;
   streakCount: number;
+  maxStreakCount?: number;
+  lastActivityDate?: string; // YYYY-MM-DD in student's configured timezone of last qualifying activity
+  timezone?: string; // IANA timezone, defaults to 'Asia/Kolkata'
+  activeLearningDays?: string[]; // Distinct YYYY-MM-DD days active in student's timezone
   totalXP: number;
   completedActivitiesCount: number;
+  completedEligibleActivitiesCount?: number;
+  completedAssessmentsCount?: number;
+  perfectScoreCount?: number;
+  awardedActivityIds?: string[]; // Deduplication ledger for qualifying XP awards
   favoriteSubjects: SubjectId[];
   learningPreferences: {
     visualAids: boolean;
@@ -123,6 +171,7 @@ export type PathNodeStatus =
 export interface LearningPathNode {
   id: string;
   subjectId: SubjectId;
+  level: LearningLevel;
   title: string;
   description: string;
   unit: number;
@@ -138,6 +187,7 @@ export interface Lesson {
   id: string;
   nodeId: string;
   subjectId: SubjectId;
+  level: LearningLevel;
   title: string;
   topic: string;
   description: string;
@@ -146,6 +196,23 @@ export interface Lesson {
   estimatedMinutes: number;
   xpReward: number;
   activities: Activity[];
+}
+
+export interface ActiveLessonProgress {
+  lessonId: string;
+  subjectId: SubjectId;
+  nodeId?: string;
+  level?: LearningLevel;
+  title: string;
+  description: string;
+  currentActivityIndex: number;
+  totalActivities: number;
+  progressPercent: number;
+  status: 'IN_PROGRESS' | 'COMPLETED';
+  startedAt: string;
+  updatedAt: string;
+  openedAt?: string;
+  completedAt?: string;
 }
 
 export type ActivityType =
@@ -235,7 +302,9 @@ export interface AssessmentResult {
   completedAt: string;
   overallScore: number; // 0 - 100
   subjectBreakdown: Record<SubjectId, number>;
-  recommendedLevel: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
+  subjectLevels: Record<SubjectId, LearningLevel>;
+  answers?: Record<string, string>;
+  recommendedLevel: LearningLevel;
   recommendedStartingPath: string;
   personalizedStrengths: string[];
   areasToSupport: string[];
@@ -257,7 +326,13 @@ export interface TeacherAvailability {
   }[];
 }
 
-export type SessionStatus = 'UPCOMING' | 'COMPLETED' | 'CANCELLED' | 'RESCHEDULED';
+export type SessionStatus =
+  | 'UPCOMING'
+  | 'CONFIRMED'
+  | 'PENDING'
+  | 'COMPLETED'
+  | 'CANCELLED'
+  | 'RESCHEDULED';
 
 export interface TeacherSession {
   id: string;
@@ -298,6 +373,7 @@ export type AssignmentStatus =
   | 'SUBMITTED'
   | 'REVIEWED'
   | 'COMPLETED'
+  | 'REJECTED'
   | 'OVERDUE';
 
 export interface StudentAssignment {
@@ -313,6 +389,9 @@ export interface StudentAssignment {
   dueDate: string;
   status: AssignmentStatus;
   submittedAt?: string;
+  adminVerified?: boolean;
+  verifiedAt?: string;
+  verifiedBy?: string;
   xpReward: number;
   teacherFeedbackNotes?: string;
 }
@@ -349,10 +428,13 @@ export type NotificationCategory = 'ALL' | 'LEARNING' | 'TEACHERS' | 'ACHIEVEMEN
 
 export interface NotificationItem {
   id: string;
+  userId?: string;
+  eventKey?: string;
   category: NotificationCategory;
   title: string;
   message: string;
   timestamp: string;
+  createdAt?: string;
   read: boolean;
   deepLinkRoute?: string;
   icon: string;
@@ -369,6 +451,8 @@ export interface AccessibilitySettings {
   simpleInterface: boolean;
   reducedAnimation: boolean;
   highContrast: boolean;
+  soundEnabled: boolean;
+  hapticsEnabled: boolean;
   soundEffects: boolean;
   audioInstructionsAutoplay: boolean;
   hapticFeedback: boolean;

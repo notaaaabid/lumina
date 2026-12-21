@@ -31,43 +31,43 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status, customLabel, s
       case 'REVIEWED':
       case 'EXCELLENT':
         return {
-          bg: '#E5F9D3',
-          border: Colors.primary,
-          text: Colors.primaryDark,
+          bg: Colors.mintLight,
+          border: Colors.mint,
+          text: Colors.mintDark,
           icon: 'checkmark-circle' as const,
           label: customLabel || (status === 'REVIEWED' ? 'Reviewed' : 'Completed'),
         };
       case 'PENDING':
       case 'IN_PROGRESS':
         return {
-          bg: '#FFF8D9',
-          border: Colors.yellowDark,
-          text: '#8A6200',
+          bg: Colors.butterLight,
+          border: Colors.butter,
+          text: Colors.butterDark,
           icon: 'time' as const,
           label: customLabel || 'In Progress',
         };
       case 'SUBMITTED':
         return {
-          bg: Colors.tealLight,
-          border: Colors.teal,
-          text: Colors.tealDark,
+          bg: Colors.lavenderLight,
+          border: Colors.lavender,
+          text: Colors.lavenderDark,
           icon: 'send' as const,
           label: customLabel || 'Submitted',
         };
       case 'REJECTED':
       case 'OVERDUE':
         return {
-          bg: '#FFECEC',
-          border: Colors.red,
+          bg: Colors.redLight,
+          border: '#F9C6CA',
           text: Colors.redDark,
           icon: 'alert-circle' as const,
           label: customLabel || 'Needs Attention',
         };
       case 'NEEDS_SUPPORT':
         return {
-          bg: '#FFF0D9',
-          border: Colors.orange,
-          text: Colors.orangeDark,
+          bg: Colors.peachLight,
+          border: Colors.peach,
+          text: Colors.peachDark,
           icon: 'hand-left' as const,
           label: customLabel || 'Needs Support',
         };
@@ -75,9 +75,9 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status, customLabel, s
       case 'DRAFT':
       default:
         return {
-          bg: '#DDF4FE',
-          border: Colors.blue,
-          text: Colors.blueDark,
+          bg: Colors.skyLight,
+          border: Colors.sky,
+          text: Colors.skyDark,
           icon: 'document-text' as const,
           label: customLabel || 'Assigned',
         };
@@ -107,7 +107,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: Radius.full,
-    borderWidth: 1.5,
+    borderWidth: 1,
     alignSelf: 'flex-start',
   },
   icon: {
@@ -115,6 +115,6 @@ const styles = StyleSheet.create({
   },
   text: {
     ...Typography.small,
-    letterSpacing: 0.3,
+    letterSpacing: 0.2,
   },
 });

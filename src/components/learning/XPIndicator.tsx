@@ -23,7 +23,7 @@ export const XPIndicator: React.FC<XPIndicatorProps> = ({ xp, compact = false, s
       accessibilityLabel={`${xp} Experience Points`}
     >
       <View style={styles.iconCircle}>
-        <Ionicons name="flash" size={compact ? 13 : 16} color="#FFB800" />
+        <Ionicons name="flash" size={compact ? 13 : 15} color={Colors.butterDark} />
       </View>
       <Text
         style={[
@@ -42,26 +42,26 @@ const styles = StyleSheet.create({
   badge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFF9E5',
-    borderColor: '#FFE58F',
-    borderWidth: 1.5,
+    backgroundColor: Colors.butterLight,
+    borderColor: Colors.butter,
+    borderWidth: 1,
     borderRadius: Radius.full,
     ...Shadows.subtle,
   },
   compactBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
   },
   fullBadge: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
   },
   iconCircle: {
     marginRight: 4,
   },
   text: {
     fontWeight: '800',
-    color: '#996B00',
+    color: Colors.ink,
   },
   compactText: {
     ...Typography.small,

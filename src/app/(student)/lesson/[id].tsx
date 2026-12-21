@@ -9,7 +9,6 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import * as Haptics from 'expo-haptics';
 import { Colors, Radius, Typography, Shadows, Spacing } from '../../../constants/theme';
 import { ProgressBar } from '../../../components/learning/ProgressBar';
 import { PrimaryButton } from '../../../components/common/PrimaryButton';
@@ -19,11 +18,14 @@ import { ConfirmationModal } from '../../../components/common/ConfirmationModal'
 import { useAccessibility } from '../../../context/AccessibilityContext';
 import { useAuth } from '../../../context/AuthContext';
 import { useToast } from '../../../context/ToastContext';
+import { useActiveLearningTracker } from '../../../hooks/useActiveLearningTracker';
+import { sessionTimeService } from '../../../services/learning/sessionTimeService';
+import { feedbackService } from '../../../services/feedback/feedbackService';
 import {
   learningService,
   MOCK_LESSONS,
 } from '../../../services/learning/learningService';
-import { Lesson, Activity, ActivityOption } from '../../../types';
+import { Lesson, Activity, ActivityOption, LearningLevel } from '../../../types';
 
 export default function LessonPlayerScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -42,13 +44,97 @@ export default function LessonPlayerScreen() {
   const [showExitModal, setShowExitModal] = useState(false);
   const [totalScoreXP, setTotalScoreXP] = useState(0);
 
+  const [earnedSummaryXP, setEarnedSummaryXP] = useState(0);
+  const [summaryStreak, setSummaryStreak] = useState(0);
+  const [lockedInfo, setLockedInfo] = useState<{
+    reason?: 'LEVEL_LOCKED' | 'LESSON_LOCKED';
+    requiredLevel: LearningLevel;
+    currentLevel: LearningLevel;
+    prerequisiteLessonTitle?: string;
+  } | null>(null);
+
   const { settings } = useAccessibility();
-  const { studentProfile, updateStudentProfile } = useAuth();
+  const { user, studentProfile } = useAuth();
   const { showSuccess } = useToast();
 
+  const { recordInteraction } = useActiveLearningTracker({
+    enabled: !lockedInfo && Boolean(lesson) && viewState !== 'SUMMARY' && !showExitModal,
+    userId: user?.id,
+    activityType: 'LESSON',
+    referenceId: lesson?.id || lessonId,
+    subjectId: lesson?.subjectId,
+    timezone: studentProfile?.timezone,
+  });
+
   useEffect(() => {
-    learningService.getLesson(lessonId).then((l) => setLesson(l));
-  }, [lessonId]);
+    let active = true;
+    setLesson(null);
+    setViewState('QUESTION');
+    setSelectedOptionId(null);
+    setFillWord(null);
+    setMatchedPairs({});
+    setSelectedLeftMatch(null);
+
+    Promise.all([
+      learningService.canAccessLesson(lessonId, user?.id),
+      learningService.getLesson(lessonId),
+      learningService.getLessonProgressById(user?.id, lessonId),
+    ]).then(([access, l, savedProgress]) => {
+      if (!active) return;
+      if (!access.allowed || !l) {
+        setLockedInfo({
+          reason: access.reason || 'LESSON_LOCKED',
+          requiredLevel: access.requiredLevel,
+          currentLevel: access.currentLevel,
+          prerequisiteLessonTitle: access.prerequisiteLessonTitle,
+        });
+        return;
+      }
+      setLockedInfo(null);
+      setLesson(l);
+      learningService.recordLessonOpened(user?.id, l);
+      const resumeIdx =
+        savedProgress &&
+        savedProgress.status === 'IN_PROGRESS' &&
+        savedProgress.currentActivityIndex < l.activities.length
+          ? savedProgress.currentActivityIndex
+          : 0;
+      setCurrentActivityIdx(resumeIdx);
+    });
+    return () => {
+      active = false;
+    };
+  }, [lessonId, user?.id]);
+
+  if (lockedInfo) {
+    const isLevelLock = lockedInfo.reason === 'LEVEL_LOCKED';
+    const levelName =
+      lockedInfo.requiredLevel.charAt(0) + lockedInfo.requiredLevel.slice(1).toLowerCase();
+    const curLevelName =
+      lockedInfo.currentLevel.charAt(0) + lockedInfo.currentLevel.slice(1).toLowerCase();
+
+    return (
+      <SafeAreaView style={styles.loadingContainer}>
+        <Ionicons name="lock-closed" size={42} color={Colors.ink} style={{ marginBottom: 12 }} />
+        <Text style={[styles.topicHeader, { fontSize: 18, marginBottom: 6 }]}>
+          {isLevelLock ? `${levelName} Level Locked` : 'Lesson Locked'}
+        </Text>
+        <Text style={[styles.loadingText, { textAlign: 'center', paddingHorizontal: 28, marginBottom: 20 }]}>
+          {isLevelLock
+            ? `Complete your ${curLevelName} lessons across all four subjects to unlock this level.`
+            : lockedInfo.prerequisiteLessonTitle
+            ? `Complete "${lockedInfo.prerequisiteLessonTitle}" first to unlock this lesson.`
+            : 'Complete the previous lesson in sequence to unlock this content.'}
+        </Text>
+        <PrimaryButton
+          title="Back to Learn"
+          onPress={() => router.replace('/(student)/learn')}
+          size="medium"
+          style={{ minWidth: 180 }}
+        />
+      </SafeAreaView>
+    );
+  }
 
   if (!lesson) {
     return (
@@ -60,16 +146,18 @@ export default function LessonPlayerScreen() {
 
   const activities = lesson.activities;
   const currentActivity = activities[currentActivityIdx];
-  const progressPercent = Math.round(((currentActivityIdx) / activities.length) * 100);
+  const progressPercent =
+    viewState === 'FEEDBACK' && isCorrect
+      ? Math.round(((currentActivityIdx + 1) / activities.length) * 100)
+      : Math.round((currentActivityIdx / activities.length) * 100);
 
   const handleSelectOption = (optId: string) => {
-    if (settings.hapticFeedback) {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    }
+    recordInteraction();
     setSelectedOptionId(optId);
   };
 
-  const handleCheckAnswer = () => {
+  const handleCheckAnswer = async () => {
+    recordInteraction();
     let correct = false;
 
     if (currentActivity.type === 'MATCH') {
@@ -82,47 +170,83 @@ export default function LessonPlayerScreen() {
 
     setIsCorrect(correct);
     if (correct) {
-      setTotalScoreXP((prev) => prev + currentActivity.xpValue);
-      if (settings.hapticFeedback) {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      void feedbackService.trigger('CORRECT_ANSWER');
+      if (currentActivityIdx < activities.length - 1) {
+        await learningService.startOrUpdateLessonProgress(user?.id, {
+          lessonId: lesson.id,
+          subjectId: lesson.subjectId,
+          nodeId: lesson.nodeId,
+          level: lesson.level,
+          title: lesson.title,
+          description: lesson.description,
+          currentActivityIndex: currentActivityIdx + 1,
+          completedActivitiesCount: currentActivityIdx + 1,
+          totalActivities: activities.length,
+        });
       }
     } else {
-      if (settings.hapticFeedback) {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
-      }
+      void feedbackService.trigger('INCORRECT_ANSWER');
     }
     setViewState('FEEDBACK');
   };
 
   const handleContinueAfterFeedback = async () => {
+    recordInteraction();
     if (currentActivityIdx < activities.length - 1) {
-      setCurrentActivityIdx((prev) => prev + 1);
+      const nextIdx = currentActivityIdx + 1;
+      setCurrentActivityIdx(nextIdx);
       setSelectedOptionId(null);
       setFillWord(null);
       setMatchedPairs({});
       setSelectedLeftMatch(null);
       setViewState('QUESTION');
+      await learningService.startOrUpdateLessonProgress(user?.id, {
+        lessonId: lesson.id,
+        subjectId: lesson.subjectId,
+        nodeId: lesson.nodeId,
+        level: lesson.level,
+        title: lesson.title,
+        description: lesson.description,
+        currentActivityIndex: nextIdx,
+        completedActivitiesCount: nextIdx,
+        totalActivities: activities.length,
+      });
     } else {
-      // Finished all activities!
-      await learningService.completeLesson(lesson.id, 100);
-      if (studentProfile) {
-        await updateStudentProfile({
-          totalXP: (studentProfile.totalXP || 420) + totalScoreXP + 10,
-          completedActivitiesCount: (studentProfile.completedActivitiesCount || 28) + activities.length,
-        });
+      await sessionTimeService.endActiveSession();
+      // Finished all activities — award centralized Lesson Completion XP (20 XP first valid completion)
+      const result = await learningService.completeLesson(
+        lesson.id,
+        100,
+        user?.id
+      );
+      setEarnedSummaryXP(result.xpEarned);
+      setSummaryStreak(result.newStreak);
+      if (result.unlockedNextLevel) {
+        void feedbackService.trigger('MILESTONE_REACHED');
+        const nextLabel =
+          result.unlockedNextLevel.charAt(0) +
+          result.unlockedNextLevel.slice(1).toLowerCase();
+        showSuccess('Level Unlocked! 🎉', `You unlocked ${nextLabel} level!`);
+      } else if (result.journeyCompleted) {
+        void feedbackService.trigger('MILESTONE_REACHED');
+        showSuccess('Journey Mastered! 🏆', 'All three learning levels completed across every subject!');
+      } else {
+        void feedbackService.trigger('LESSON_COMPLETED');
       }
       setViewState('SUMMARY');
     }
   };
 
   const handleRetryCurrent = () => {
+    recordInteraction();
     setSelectedOptionId(null);
     setFillWord(null);
     setViewState('QUESTION');
   };
 
   // Exit dialog
-  const handleExitConfirm = () => {
+  const handleExitConfirm = async () => {
+    await sessionTimeService.endActiveSession();
     setShowExitModal(false);
     router.back();
   };
@@ -154,14 +278,18 @@ export default function LessonPlayerScreen() {
           <View style={styles.rewardCard}>
             <View style={styles.rewardItem}>
               <Ionicons name="flash" size={24} color="#FFB800" />
-              <Text style={styles.rewardVal}>+{totalScoreXP + 10} XP</Text>
-              <Text style={styles.rewardLabel}>Total Earned</Text>
+              <Text style={styles.rewardVal}>+{earnedSummaryXP} XP</Text>
+              <Text style={styles.rewardLabel}>
+                {earnedSummaryXP === 0 ? 'Already Earned' : 'Total Earned'}
+              </Text>
             </View>
 
             <View style={styles.rewardItem}>
               <Ionicons name="flame" size={24} color="#FF7A00" />
-              <Text style={styles.rewardVal}>6 Days</Text>
-              <Text style={styles.rewardLabel}>Streak Boost</Text>
+              <Text style={styles.rewardVal}>
+                {summaryStreak} {summaryStreak === 1 ? 'Day' : 'Days'}
+              </Text>
+              <Text style={styles.rewardLabel}>Daily Streak</Text>
             </View>
 
             <View style={styles.rewardItem}>
@@ -193,7 +321,7 @@ export default function LessonPlayerScreen() {
   // ACTIVE ACTIVITY VIEW
   // --------------------------------------------------------------------------
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} onTouchStart={recordInteraction}>
       {/* Top Header with Exit & Progress Bar */}
       <View style={styles.topHeader}>
         <Pressable
@@ -206,16 +334,24 @@ export default function LessonPlayerScreen() {
         </Pressable>
 
         <View style={styles.progressBarWrap}>
-          <ProgressBar progressPercent={progressPercent} color={Colors.primary} height={10} />
+          <ProgressBar progressPercent={progressPercent} color={Colors.ink} height={8} showThumb />
         </View>
 
         <Pressable
-          onPress={() => router.push('/(student)/ai/assistant')}
+          onPress={() =>
+            router.push({
+              pathname: '/(student)/ai/assistant',
+              params: {
+                subject: lesson.subjectId,
+                topic: lesson.title,
+              },
+            })
+          }
           accessibilityRole="button"
           accessibilityLabel="Ask AI tutor"
           style={styles.aiTutorBtn}
         >
-          <Ionicons name="sparkles" size={18} color={Colors.purpleDark} />
+          <Ionicons name="sparkles" size={18} color={Colors.lavenderDark} />
         </Pressable>
       </View>
 
@@ -347,7 +483,7 @@ export default function LessonPlayerScreen() {
                         isSelected ? 'checkmark-circle' : (opt.iconName as any) || 'ellipse-outline'
                       }
                       size={22}
-                      color={isSelected ? Colors.primaryDark : Colors.textMuted}
+                      color={isSelected ? Colors.ink : Colors.textMuted}
                     />
                   </View>
                   <Text
@@ -389,46 +525,49 @@ export default function LessonPlayerScreen() {
         <View
           style={[
             styles.feedbackSheet,
-            { backgroundColor: isCorrect ? '#EDF8E9' : '#FFF3E8' },
+            { backgroundColor: isCorrect ? Colors.mintLight : Colors.butterLight },
           ]}
         >
           <View style={styles.feedbackRow}>
             <Ionicons
               name={isCorrect ? 'checkmark-circle' : 'bulb'}
-              size={36}
-              color={isCorrect ? Colors.primaryDark : Colors.orangeDark}
+              size={34}
+              color={isCorrect ? Colors.mintDark : Colors.butterDark}
               style={{ marginRight: 12 }}
             />
             <View style={{ flex: 1 }}>
               <Text
                 style={[
                   styles.feedbackTitle,
-                  { color: isCorrect ? Colors.primaryDark : Colors.orangeDark },
+                  { color: isCorrect ? Colors.mintDark : Colors.ink },
                 ]}
               >
-                {isCorrect ? 'Great job! +10 XP 🎉' : 'Almost! Let’s explore another way 🌱'}
+                {isCorrect ? 'Great job! Step completed 🎉' : 'Almost! Let’s try that step again 🌱'}
               </Text>
-              <Text style={styles.feedbackExplanation}>{currentActivity.explanation}</Text>
+              <Text style={styles.feedbackExplanation}>
+                {isCorrect ? currentActivity.explanation : currentActivity.hint}
+              </Text>
             </View>
           </View>
 
           <View style={styles.feedbackButtons}>
             {!isCorrect ? (
-              <SecondaryButton
+              <PrimaryButton
                 title="Try Again"
                 onPress={handleRetryCurrent}
+                variant="orange"
                 size="medium"
-                style={{ flex: 1, marginRight: 8 }}
+                style={{ flex: 1 }}
               />
-            ) : null}
-
-            <PrimaryButton
-              title="CONTINUE"
-              onPress={handleContinueAfterFeedback}
-              variant={isCorrect ? 'primary' : 'orange'}
-              size="medium"
-              style={{ flex: 1 }}
-            />
+            ) : (
+              <PrimaryButton
+                title="CONTINUE"
+                onPress={handleContinueAfterFeedback}
+                variant="primary"
+                size="medium"
+                style={{ flex: 1 }}
+              />
+            )}
           </View>
         </View>
       )}
@@ -440,9 +579,10 @@ export default function LessonPlayerScreen() {
         message="Your progress so far is saved. You can jump back in whenever you are ready."
         confirmLabel="Leave Lesson"
         cancelLabel="Keep Going"
-        confirmVariant="neutral"
+        confirmVariant="red"
+        confirmStyle={{ backgroundColor: '#DC2626', borderColor: '#B91C1C' }}
         icon="pause-circle-outline"
-        iconColor={Colors.textSecondary}
+        iconColor="#DC2626"
         onConfirm={handleExitConfirm}
         onCancel={() => setShowExitModal(false)}
       />
@@ -453,14 +593,14 @@ export default function LessonPlayerScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: Colors.background,
     justifyContent: 'space-between',
   },
   loadingContainer: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: Colors.background,
   },
   loadingText: {
     ...Typography.body,
@@ -470,46 +610,49 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.divider,
+    paddingVertical: 12,
   },
   closeBtn: {
-    width: 40,
-    height: 40,
+    width: 42,
+    height: 42,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: Radius.full,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: Colors.border,
     marginRight: 12,
+    ...Shadows.subtle,
   },
   progressBarWrap: {
     flex: 1,
     marginRight: 12,
   },
   aiTutorBtn: {
-    width: 40,
-    height: 40,
+    width: 42,
+    height: 42,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: Radius.full,
-    backgroundColor: Colors.purpleLight,
+    backgroundColor: Colors.lavenderLight,
+    borderWidth: 1,
+    borderColor: Colors.lavender,
   },
   scrollContent: {
     paddingHorizontal: 20,
-    paddingVertical: 16,
+    paddingVertical: 14,
   },
   topicHeader: {
     ...Typography.caption,
-    color: Colors.textMuted,
+    color: Colors.lavenderDark,
     fontWeight: '800',
-    letterSpacing: 1,
+    letterSpacing: 0.8,
     marginBottom: 6,
     textTransform: 'uppercase',
   },
   questionText: {
     ...Typography.heading,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 20,
     lineHeight: 30,
   },
@@ -522,28 +665,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 16,
-    borderRadius: Radius.lg,
-    borderWidth: 2,
-    borderColor: '#E5E5E5',
+    borderRadius: Radius.xl,
+    borderWidth: 1.5,
+    borderColor: Colors.border,
     backgroundColor: '#FFFFFF',
-    ...Shadows.subtle,
+    ...Shadows.card,
   },
   optionCardSelected: {
-    borderColor: Colors.primary,
-    backgroundColor: '#F0F9ED',
+    borderColor: Colors.ink,
+    borderWidth: 2,
+    backgroundColor: Colors.lavenderSoft,
   },
   optionCircle: {
     marginRight: 14,
   },
   optionText: {
     ...Typography.bodyLarge,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     fontWeight: '600',
     flex: 1,
   },
   optionTextSelected: {
-    color: Colors.primaryDark,
-    fontWeight: '700',
+    color: Colors.ink,
+    fontWeight: '800',
   },
   matchWrap: {
     marginBottom: 20,
@@ -563,39 +707,41 @@ const styles = StyleSheet.create({
   },
   matchCard: {
     backgroundColor: '#FFFFFF',
-    borderWidth: 2,
+    borderWidth: 1.5,
     borderColor: Colors.border,
-    borderRadius: Radius.md,
+    borderRadius: Radius.xl,
     paddingVertical: 14,
     alignItems: 'center',
+    ...Shadows.subtle,
   },
   matchCardSelected: {
-    borderColor: Colors.blue,
-    backgroundColor: Colors.blueLight,
+    borderColor: Colors.ink,
+    backgroundColor: Colors.lavenderLight,
   },
   matchCardMatched: {
-    borderColor: Colors.primary,
-    backgroundColor: '#E5F9D3',
+    borderColor: Colors.mintDark,
+    backgroundColor: Colors.mintLight,
   },
   matchCardText: {
     ...Typography.bodyLarge,
     fontWeight: '700',
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   fillInWrap: {
     marginBottom: 20,
   },
   sentenceCard: {
-    backgroundColor: '#F8F9FA',
+    backgroundColor: '#FFFFFF',
     padding: 18,
-    borderRadius: Radius.lg,
-    borderWidth: 1.5,
+    borderRadius: Radius.xl,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 16,
+    ...Shadows.card,
   },
   sentenceText: {
     ...Typography.title,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     lineHeight: 28,
   },
   pickWordLabel: {
@@ -610,47 +756,45 @@ const styles = StyleSheet.create({
   fillOptionChip: {
     flex: 1,
     backgroundColor: '#FFFFFF',
-    borderWidth: 2,
+    borderWidth: 1.5,
     borderColor: Colors.border,
-    borderRadius: Radius.lg,
+    borderRadius: Radius.full,
     paddingVertical: 12,
     alignItems: 'center',
   },
   fillOptionChipActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primaryDark,
+    backgroundColor: Colors.ink,
+    borderColor: Colors.ink,
   },
   fillOptionText: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   hintBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFF9E5',
+    backgroundColor: Colors.butterLight,
     padding: 12,
-    borderRadius: Radius.md,
+    borderRadius: Radius.xl,
     borderWidth: 1,
-    borderColor: '#FFE58F',
+    borderColor: Colors.butter,
     marginTop: 8,
   },
   hintText: {
     ...Typography.caption,
-    color: '#8A6200',
+    color: Colors.butterDark,
     flex: 1,
   },
   bottomFooter: {
     padding: 16,
-    borderTopWidth: 1,
-    borderTopColor: Colors.divider,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: Colors.background,
   },
   feedbackSheet: {
     padding: 20,
-    borderTopLeftRadius: Radius.xl,
-    borderTopRightRadius: Radius.xl,
-    borderTopWidth: 2,
-    borderColor: Colors.border,
+    borderTopLeftRadius: Radius.xxl,
+    borderTopRightRadius: Radius.xxl,
+    borderTopWidth: 1.5,
+    borderColor: Colors.ink,
     ...Shadows.medium,
   },
   feedbackRow: {
@@ -664,7 +808,7 @@ const styles = StyleSheet.create({
   },
   feedbackExplanation: {
     ...Typography.body,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     lineHeight: 22,
   },
   feedbackButtons: {
@@ -678,20 +822,20 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   trophyCircle: {
-    width: 110,
-    height: 110,
+    width: 104,
+    height: 104,
     borderRadius: Radius.full,
-    backgroundColor: '#FFF9E5',
+    backgroundColor: Colors.butter,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 3,
-    borderColor: '#FFE58F',
+    borderWidth: 2,
+    borderColor: Colors.ink,
     marginBottom: 20,
     ...Shadows.medium,
   },
   summaryTitle: {
     ...Typography.display,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     textAlign: 'center',
     marginBottom: 6,
   },
@@ -704,15 +848,15 @@ const styles = StyleSheet.create({
   rewardCard: {
     flexDirection: 'row',
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: Radius.xxl,
     padding: 18,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     width: '100%',
     maxWidth: 360,
     justifyContent: 'space-between',
-    ...Shadows.subtle,
-    marginBottom: 20,
+    ...Shadows.card,
+    marginBottom: 18,
   },
   rewardItem: {
     flex: 1,
@@ -720,7 +864,7 @@ const styles = StyleSheet.create({
   },
   rewardVal: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     fontWeight: '800',
     marginTop: 4,
   },
@@ -730,22 +874,22 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   nextUpBox: {
-    backgroundColor: Colors.tealLight,
-    padding: 14,
-    borderRadius: Radius.lg,
-    borderWidth: 1.5,
-    borderColor: '#BFEFEB',
+    backgroundColor: Colors.lavenderLight,
+    padding: 16,
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    borderColor: Colors.lavender,
     width: '100%',
     maxWidth: 360,
   },
   nextUpTitle: {
     ...Typography.caption,
-    color: Colors.tealDark,
+    color: Colors.lavenderDark,
     fontWeight: '800',
     marginBottom: 4,
   },
   nextUpText: {
     ...Typography.body,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
 });

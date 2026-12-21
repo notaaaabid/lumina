@@ -31,7 +31,7 @@ export const AssignmentCard: React.FC<AssignmentCardProps> = ({
       <View style={styles.headerRow}>
         <StatusBadge status={assignment.status} />
         <View style={styles.xpPill}>
-          <Ionicons name="flash" size={12} color="#B58300" />
+          <Ionicons name="flash" size={12} color={Colors.butterDark} />
           <Text style={styles.xpText}>+{assignment.xpReward} XP</Text>
         </View>
       </View>
@@ -69,7 +69,7 @@ export const AssignmentCard: React.FC<AssignmentCardProps> = ({
           />
         ) : (
           <View style={styles.doneWrap}>
-            <Ionicons name="checkmark-circle" size={18} color={Colors.primary} />
+            <Ionicons name="checkmark-circle" size={18} color={Colors.mintDark} />
             <Text style={styles.doneText}>Completed</Text>
           </View>
         )}
@@ -83,7 +83,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: Radius.xl,
     padding: 16,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 14,
     ...Shadows.card,
@@ -97,20 +97,20 @@ const styles = StyleSheet.create({
   xpPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFF8D9',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: Radius.sm,
+    backgroundColor: Colors.butterLight,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: Radius.full,
   },
   xpText: {
     ...Typography.small,
     fontWeight: '800',
-    color: '#8A6200',
+    color: Colors.butterDark,
     marginLeft: 3,
   },
   title: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 4,
   },
   description: {
@@ -147,7 +147,7 @@ const styles = StyleSheet.create({
     marginLeft: 4,
   },
   startBtn: {
-    width: 130,
+    width: 136,
   },
   doneWrap: {
     flexDirection: 'row',
@@ -156,7 +156,7 @@ const styles = StyleSheet.create({
   doneText: {
     ...Typography.caption,
     fontWeight: '700',
-    color: Colors.primaryDark,
+    color: Colors.mintDark,
     marginLeft: 4,
   },
 });

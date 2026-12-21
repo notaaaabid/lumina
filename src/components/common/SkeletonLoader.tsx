@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { View, StyleSheet, Animated, ViewStyle } from 'react-native';
+import { StyleSheet, Animated, ViewStyle } from 'react-native';
 import { Radius } from '../../constants/theme';
 import { useAccessibility } from '../../context/AccessibilityContext';
 
@@ -13,10 +13,10 @@ export interface SkeletonLoaderProps {
 export const SkeletonLoader: React.FC<SkeletonLoaderProps> = ({
   width = '100%',
   height = 20,
-  borderRadius = Radius.md,
+  borderRadius = Radius.lg,
   style,
 }) => {
-  const opacityAnim = useRef(new Animated.Value(0.4)).current;
+  const opacityAnim = useRef(new Animated.Value(0.45)).current;
   const { settings } = useAccessibility();
 
   useEffect(() => {
@@ -25,12 +25,12 @@ export const SkeletonLoader: React.FC<SkeletonLoaderProps> = ({
     const pulse = Animated.loop(
       Animated.sequence([
         Animated.timing(opacityAnim, {
-          toValue: 0.8,
+          toValue: 0.85,
           duration: 800,
           useNativeDriver: true,
         }),
         Animated.timing(opacityAnim, {
-          toValue: 0.4,
+          toValue: 0.45,
           duration: 800,
           useNativeDriver: true,
         }),
@@ -48,7 +48,7 @@ export const SkeletonLoader: React.FC<SkeletonLoaderProps> = ({
           width: width as any,
           height,
           borderRadius,
-          opacity: settings.reducedAnimation ? 0.6 : opacityAnim,
+          opacity: settings.reducedAnimation ? 0.65 : opacityAnim,
         },
         style,
       ]}
@@ -58,7 +58,7 @@ export const SkeletonLoader: React.FC<SkeletonLoaderProps> = ({
 
 const styles = StyleSheet.create({
   skeleton: {
-    backgroundColor: '#E2E2E2',
+    backgroundColor: '#ECE9F5',
     marginVertical: 4,
   },
 });

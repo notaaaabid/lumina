@@ -36,7 +36,9 @@ export const Input: React.FC<InputProps> = ({
   const borderColor = error
     ? Colors.red
     : isFocused
-    ? Colors.primary
+    ? Colors.ink
+    : settings.highContrast
+    ? Colors.highContrast.border
     : Colors.border;
 
   return (
@@ -57,7 +59,7 @@ export const Input: React.FC<InputProps> = ({
           styles.inputWrapper,
           {
             borderColor,
-            backgroundColor: '#FFFFFF',
+            backgroundColor: isFocused ? '#FFFFFF' : '#FAF9FD',
           },
         ]}
       >
@@ -65,7 +67,7 @@ export const Input: React.FC<InputProps> = ({
           <Ionicons
             name={leadingIcon}
             size={20}
-            color={error ? Colors.red : isFocused ? Colors.primary : Colors.textMuted}
+            color={error ? Colors.red : isFocused ? Colors.ink : Colors.textMuted}
             style={styles.leadingIcon}
           />
         ) : null}
@@ -118,16 +120,16 @@ const styles = StyleSheet.create({
   },
   label: {
     ...Typography.caption,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     fontWeight: '700',
     marginBottom: 6,
   },
   inputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 54,
-    borderWidth: 2,
-    borderRadius: Radius.lg,
+    minHeight: 52,
+    borderWidth: 1.5,
+    borderRadius: Radius.md,
     paddingHorizontal: 14,
   },
   leadingIcon: {
@@ -135,8 +137,8 @@ const styles = StyleSheet.create({
   },
   input: {
     flex: 1,
-    height: '100%',
-    color: Colors.textPrimary,
+    minHeight: 48,
+    color: Colors.ink,
   },
   trailingIcon: {
     padding: 6,
@@ -144,7 +146,7 @@ const styles = StyleSheet.create({
   errorRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 4,
+    marginTop: 5,
     paddingLeft: 4,
   },
   errorText: {

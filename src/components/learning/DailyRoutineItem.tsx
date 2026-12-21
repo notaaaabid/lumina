@@ -31,9 +31,9 @@ export const DailyRoutineItem: React.FC<DailyRoutineItemProps> = ({
   };
 
   const getStatusColor = () => {
-    if (isCompleted) return Colors.primary;
+    if (isCompleted) return Colors.mintDark;
     if (isSkipped) return Colors.textMuted;
-    if (isInProgress) return Colors.blue;
+    if (isInProgress) return Colors.lavenderDark;
     return Colors.textSecondary;
   };
 
@@ -71,13 +71,13 @@ export const DailyRoutineItem: React.FC<DailyRoutineItemProps> = ({
               style={[
                 styles.actionBtn,
                 styles.startBtn,
-                isInProgress && { backgroundColor: Colors.blue },
+                isInProgress && { backgroundColor: Colors.lavenderDark },
               ]}
               accessibilityRole="button"
               accessibilityLabel={`Start ${item.title}`}
             >
               <Text style={styles.startBtnText}>
-                {isInProgress ? 'CONTINUE' : 'START'}
+                {isInProgress ? 'Continue' : 'Start'}
               </Text>
             </Pressable>
 
@@ -87,7 +87,7 @@ export const DailyRoutineItem: React.FC<DailyRoutineItemProps> = ({
               accessibilityRole="button"
               accessibilityLabel={`Mark ${item.title} as completed`}
             >
-              <Text style={styles.completeBtnText}>DONE ✓</Text>
+              <Text style={styles.completeBtnText}>Done ✓</Text>
             </Pressable>
 
             <Pressable
@@ -114,19 +114,20 @@ export const DailyRoutineItem: React.FC<DailyRoutineItemProps> = ({
 const styles = StyleSheet.create({
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.lg,
+    borderRadius: Radius.xl,
     padding: 14,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 10,
     ...Shadows.subtle,
   },
   completedCard: {
-    backgroundColor: '#F9FDF7',
-    borderColor: '#D4EFC3',
+    backgroundColor: Colors.mintLight,
+    borderColor: Colors.mint,
   },
   inProgressCard: {
-    borderColor: Colors.blue,
+    borderColor: Colors.ink,
+    borderWidth: 1.5,
   },
   contentRow: {
     flexDirection: 'row',
@@ -141,7 +142,7 @@ const styles = StyleSheet.create({
   },
   title: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   completedText: {
     textDecorationLine: 'line-through',
@@ -166,7 +167,7 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   startBtn: {
-    backgroundColor: Colors.primary,
+    backgroundColor: Colors.ink,
   },
   startBtnText: {
     ...Typography.button,
@@ -174,13 +175,13 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   completeBtn: {
-    backgroundColor: '#EBF8E3',
+    backgroundColor: Colors.mintLight,
     borderWidth: 1,
-    borderColor: Colors.primary,
+    borderColor: Colors.mint,
   },
   completeBtnText: {
     ...Typography.button,
-    color: Colors.primaryDark,
+    color: Colors.mintDark,
     fontSize: 13,
   },
   skipBtn: {
@@ -197,6 +198,6 @@ const styles = StyleSheet.create({
   statusDoneText: {
     ...Typography.caption,
     fontWeight: '700',
-    color: Colors.primaryDark,
+    color: Colors.mintDark,
   },
 });

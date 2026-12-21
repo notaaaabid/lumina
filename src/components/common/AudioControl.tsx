@@ -39,7 +39,7 @@ export const AudioControl: React.FC<AudioControlProps> = ({
 
       setIsPlaying(true);
       Speech.speak(textToRead, {
-        rate: 0.85, // Calm, slightly measured pace for ASD learners
+        rate: 0.85,
         pitch: 1.0,
         onDone: () => setIsPlaying(false),
         onStopped: () => setIsPlaying(false),
@@ -58,28 +58,28 @@ export const AudioControl: React.FC<AudioControlProps> = ({
       style={[
         styles.container,
         {
-          backgroundColor: isPlaying ? '#DDF4FE' : '#F0F0F0',
-          borderColor: isPlaying ? Colors.blue : '#E0E0E0',
+          backgroundColor: isPlaying ? Colors.lavenderLight : '#FFFFFF',
+          borderColor: isPlaying ? Colors.ink : Colors.border,
         },
       ]}
     >
       <View
         style={[
           styles.iconWrap,
-          { backgroundColor: isPlaying ? Colors.blue : '#D6D6D6' },
+          { backgroundColor: isPlaying ? Colors.ink : Colors.lavenderLight },
         ]}
       >
         <Ionicons
           name={isPlaying ? 'pause' : 'volume-high'}
-          size={16}
-          color={isPlaying ? '#FFFFFF' : '#333333'}
+          size={15}
+          color={isPlaying ? '#FFFFFF' : Colors.lavenderDark}
         />
       </View>
       <Text
         style={[
           styles.label,
           {
-            color: isPlaying ? Colors.blueDark : Colors.textPrimary,
+            color: Colors.ink,
             fontSize: Typography.caption.fontSize * settings.textScaleMultiplier,
           },
         ]}

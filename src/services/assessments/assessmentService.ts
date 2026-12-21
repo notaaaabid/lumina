@@ -1,15 +1,27 @@
 // ============================================================================
 // LUMINA ASSESSMENT SERVICE
-// Educational Diagnostic Assessment (strictly educational, never medical)
+// Single Onboarding Diagnostic Assessment Across All Four Subjects
 // ============================================================================
 
-import { AssessmentQuestion, AssessmentResult, SubjectId } from '../../types';
+import {
+  AssessmentQuestion,
+  AssessmentResult,
+  LearningLevel,
+  SubjectId,
+} from '../../types';
+import { getItem, setItem, StorageKeys } from '../../lib/storage';
+import { request } from '../../lib/apiClient';
+import { authService } from '../auth/authService';
+import { xpService } from '../rewards/xpService';
+import { learningService } from '../learning/learningService';
 
+// Mixed 12-question onboarding assessment (3 progressive items per subject: Math, English, General Knowledge, Life Skills)
 export const INITIAL_ASSESSMENT_QUESTIONS: AssessmentQuestion[] = [
+  // Mathematics (3 questions: Beginner / Intermediate / Advanced)
   {
-    id: 'q1',
+    id: 'q_math_1',
     subjectId: 'math',
-    question: 'How many apples are in this group: 🍎 🍎 🍎 + 🍎 🍎 ?',
+    question: 'Count the apples together: 🍎🍎🍎 + 🍎🍎 = ?',
     audioPrompt: 'How many apples are in three apples plus two apples?',
     options: [
       { id: 'opt_a', text: '4 apples', icon: 'ellipse-outline' },
@@ -21,7 +33,7 @@ export const INITIAL_ASSESSMENT_QUESTIONS: AssessmentQuestion[] = [
     difficultyWeight: 1,
   },
   {
-    id: 'q2',
+    id: 'q_eng_1',
     subjectId: 'english',
     question: 'Choose the word that means feeling peaceful and quiet inside:',
     audioPrompt: 'Choose the word that means feeling peaceful and quiet inside.',
@@ -31,52 +43,173 @@ export const INITIAL_ASSESSMENT_QUESTIONS: AssessmentQuestion[] = [
       { id: 'opt_c', text: 'Hurried', icon: 'time-outline' },
     ],
     correctOptionId: 'opt_b',
-    skillEvaluated: 'Emotional Vocabulary',
+    skillEvaluated: 'Foundational Vocabulary',
     difficultyWeight: 1,
   },
   {
-    id: 'q3',
+    id: 'q_gen_1',
     subjectId: 'general',
-    question: 'Which season brings colorful falling leaves and cooling breezes?',
-    audioPrompt: 'Which season brings colorful falling leaves and cooling breezes?',
+    question: 'Which season brings colorful falling leaves and cooler air?',
+    audioPrompt: 'Which season brings colorful falling leaves and cooler air?',
     options: [
       { id: 'opt_a', text: 'Autumn / Fall', icon: 'leaf-outline' },
       { id: 'opt_b', text: 'Summer', icon: 'sunny-outline' },
       { id: 'opt_c', text: 'Winter', icon: 'snow-outline' },
     ],
     correctOptionId: 'opt_a',
-    skillEvaluated: 'Natural Cycles & Seasons',
+    skillEvaluated: 'Natural Cycles',
     difficultyWeight: 1,
   },
   {
-    id: 'q4',
+    id: 'q_life_1',
     subjectId: 'lifeskills',
-    question: 'If a classroom or room feels too loud, what is a great self-advocacy step?',
-    audioPrompt: 'If a room feels too loud, what is a great self-advocacy step?',
+    question: 'If a room feels too loud, what is a helpful self-advocacy step?',
+    audioPrompt: 'If a room feels too loud, what is a helpful self-advocacy step?',
     options: [
-      { id: 'opt_a', text: 'Use noise-cancelling headphones or ask for a calm break', icon: 'headset-outline' },
-      { id: 'opt_b', text: 'Hold feelings inside and say nothing', icon: 'close-circle-outline' },
-      { id: 'opt_c', text: 'Rush out without telling anyone', icon: 'alert-circle-outline' },
+      { id: 'opt_a', text: 'Ask for a quiet break or wear headphones', icon: 'headset-outline' },
+      { id: 'opt_b', text: 'Say nothing and feel overwhelmed', icon: 'close-circle-outline' },
+      { id: 'opt_c', text: 'Run out without letting anyone know', icon: 'alert-circle-outline' },
     ],
     correctOptionId: 'opt_a',
-    skillEvaluated: 'Self-Advocacy & Sensory Regulation',
+    skillEvaluated: 'Sensory Regulation',
     difficultyWeight: 1,
   },
+  // Round 2 (Intermediate weight = 2)
   {
-    id: 'q5',
+    id: 'q_math_2',
     subjectId: 'math',
-    question: 'Complete the pattern: 2, 4, 6, [ ? ]',
-    audioPrompt: 'What number comes next in the pattern: two, four, six?',
+    question: 'Complete the skip-counting pattern: 4, 8, 12, [ ? ]',
+    audioPrompt: 'What number comes next in the pattern four, eight, twelve?',
     options: [
-      { id: 'opt_a', text: '7', icon: 'ellipse-outline' },
-      { id: 'opt_b', text: '8', icon: 'checkmark-circle' },
-      { id: 'opt_c', text: '10', icon: 'ellipse-outline' },
+      { id: 'opt_a', text: '14', icon: 'ellipse-outline' },
+      { id: 'opt_b', text: '16', icon: 'checkmark-circle' },
+      { id: 'opt_c', text: '18', icon: 'ellipse-outline' },
     ],
     correctOptionId: 'opt_b',
-    skillEvaluated: 'Skip Counting Patterns',
+    skillEvaluated: 'Skip Counting & Sequences',
     difficultyWeight: 2,
   },
+  {
+    id: 'q_eng_2',
+    subjectId: 'english',
+    question: 'Which sentence puts a clear polite request in the right order?',
+    audioPrompt: 'Which sentence is a clear polite request?',
+    options: [
+      { id: 'opt_a', text: 'May I please take five minutes in the quiet corner?', icon: 'checkmark-circle' },
+      { id: 'opt_b', text: 'Corner quiet five take minutes I.', icon: 'ellipse-outline' },
+      { id: 'opt_c', text: 'Now quiet minutes please go.', icon: 'ellipse-outline' },
+    ],
+    correctOptionId: 'opt_a',
+    skillEvaluated: 'Sentence Structure & Expression',
+    difficultyWeight: 2,
+  },
+  {
+    id: 'q_gen_2',
+    subjectId: 'general',
+    question: 'Why do green plants need sunlight every day?',
+    audioPrompt: 'Why do green plants need sunlight every day?',
+    options: [
+      { id: 'opt_a', text: 'To make food through photosynthesis', icon: 'sunny-outline' },
+      { id: 'opt_b', text: 'To change soil into rocks', icon: 'ellipse-outline' },
+      { id: 'opt_c', text: 'To stop water from reaching roots', icon: 'ellipse-outline' },
+    ],
+    correctOptionId: 'opt_a',
+    skillEvaluated: 'Plant Science Basics',
+    difficultyWeight: 2,
+  },
+  {
+    id: 'q_life_2',
+    subjectId: 'lifeskills',
+    question: 'What helps you remember morning steps like brushing teeth and packing your bag?',
+    audioPrompt: 'What helps remember morning steps cleanly?',
+    options: [
+      { id: 'opt_a', text: 'Following a visual step-by-step checklist', icon: 'list-outline' },
+      { id: 'opt_b', text: 'Doing random steps each hour', icon: 'shuffle-outline' },
+      { id: 'opt_c', text: 'Skipping breakfast to go faster', icon: 'close-outline' },
+    ],
+    correctOptionId: 'opt_a',
+    skillEvaluated: 'Routine Sequencing',
+    difficultyWeight: 2,
+  },
+  // Round 3 (Advanced weight = 3)
+  {
+    id: 'q_math_3',
+    subjectId: 'math',
+    question: 'Sam has 24 stickers and shares them equally into 4 folders. How many per folder?',
+    audioPrompt: 'Sam has 24 stickers and shares them equally into 4 folders. How many are in each folder?',
+    options: [
+      { id: 'opt_a', text: '5 stickers', icon: 'ellipse-outline' },
+      { id: 'opt_b', text: '6 stickers', icon: 'checkmark-circle' },
+      { id: 'opt_c', text: '8 stickers', icon: 'ellipse-outline' },
+    ],
+    correctOptionId: 'opt_b',
+    skillEvaluated: 'Equal Grouping & Division',
+    difficultyWeight: 3,
+  },
+  {
+    id: 'q_eng_3',
+    subjectId: 'english',
+    question: 'Read: "Maya noticed her friend looked overwhelmed, so she offered a quiet seat." What is the main idea?',
+    audioPrompt: 'Maya noticed her friend looked overwhelmed, so she offered a quiet seat. What is the main idea?',
+    options: [
+      { id: 'opt_a', text: 'Maya practiced empathy by helping her friend find comfort', icon: 'checkmark-circle' },
+      { id: 'opt_b', text: 'Maya wanted to rearrange all classroom desks', icon: 'ellipse-outline' },
+      { id: 'opt_c', text: 'The room was empty all morning', icon: 'ellipse-outline' },
+    ],
+    correctOptionId: 'opt_a',
+    skillEvaluated: 'Reading Comprehension & Inference',
+    difficultyWeight: 3,
+  },
+  {
+    id: 'q_gen_3',
+    subjectId: 'general',
+    question: 'Which planet in our solar system is known as the Red Planet because of iron-rich dust?',
+    audioPrompt: 'Which planet is known as the Red Planet?',
+    options: [
+      { id: 'opt_a', text: 'Venus', icon: 'ellipse-outline' },
+      { id: 'opt_b', text: 'Mars', icon: 'checkmark-circle' },
+      { id: 'opt_c', text: 'Neptune', icon: 'ellipse-outline' },
+    ],
+    correctOptionId: 'opt_b',
+    skillEvaluated: 'Space & Earth Science',
+    difficultyWeight: 3,
+  },
+  {
+    id: 'q_life_3',
+    subjectId: 'lifeskills',
+    question: 'When a schedule changes unexpectedly, what balanced coping plan works best?',
+    audioPrompt: 'When a schedule changes unexpectedly, what balanced coping plan works best?',
+    options: [
+      { id: 'opt_a', text: 'Take three slow breaths, review the updated plan, and ask a clarifying question', icon: 'checkmark-circle' },
+      { id: 'opt_b', text: 'Refuse all activities for the rest of the week', icon: 'ellipse-outline' },
+      { id: 'opt_c', text: 'Guess what happens next without checking', icon: 'ellipse-outline' },
+    ],
+    correctOptionId: 'opt_a',
+    skillEvaluated: 'Flexible Transition Planning',
+    difficultyWeight: 3,
+  },
 ];
+
+export interface OnboardingAssessmentRecord {
+  userId: string;
+  answers: Record<string, string>;
+  result: AssessmentResult;
+  subjectLevels: Record<SubjectId, LearningLevel>;
+  onboardingAssessmentCompleted: boolean;
+}
+
+const SUBJECT_NAMES: Record<SubjectId, string> = {
+  math: 'Mathematics',
+  english: 'English',
+  general: 'General Knowledge',
+  lifeskills: 'Life Skills',
+};
+
+function scoreToLevel(percent: number): LearningLevel {
+  if (percent >= 80) return 'ADVANCED';
+  if (percent >= 45) return 'INTERMEDIATE';
+  return 'BEGINNER';
+}
 
 class AssessmentService {
   async getQuestions(): Promise<AssessmentQuestion[]> {
@@ -84,52 +217,161 @@ class AssessmentService {
   }
 
   async calculateResults(answers: Record<string, string>): Promise<AssessmentResult> {
-    let correctCount = 0;
-    const subjectScores: Record<SubjectId, { total: number; correct: number }> = {
-      math: { total: 0, correct: 0 },
-      english: { total: 0, correct: 0 },
-      general: { total: 0, correct: 0 },
-      lifeskills: { total: 0, correct: 0 },
+    let earnedTotalWeight = 0;
+    let maxTotalWeight = 0;
+
+    const subjectWeights: Record<SubjectId, { earned: number; total: number }> = {
+      math: { earned: 0, total: 0 },
+      english: { earned: 0, total: 0 },
+      general: { earned: 0, total: 0 },
+      lifeskills: { earned: 0, total: 0 },
     };
 
     for (const q of INITIAL_ASSESSMENT_QUESTIONS) {
-      subjectScores[q.subjectId].total += 1;
+      const weight = q.difficultyWeight || 1;
+      maxTotalWeight += weight;
+      subjectWeights[q.subjectId].total += weight;
+
       if (answers[q.id] === q.correctOptionId) {
-        correctCount += 1;
-        subjectScores[q.subjectId].correct += 1;
+        earnedTotalWeight += weight;
+        subjectWeights[q.subjectId].earned += weight;
       }
     }
 
-    const overallScore = Math.round((correctCount / INITIAL_ASSESSMENT_QUESTIONS.length) * 100);
+    const overallScore = Math.round((earnedTotalWeight / Math.max(1, maxTotalWeight)) * 100);
 
     const breakdown: Record<SubjectId, number> = {
-      math: Math.round((subjectScores.math.correct / Math.max(1, subjectScores.math.total)) * 100),
-      english: Math.round((subjectScores.english.correct / Math.max(1, subjectScores.english.total)) * 100),
-      general: Math.round((subjectScores.general.correct / Math.max(1, subjectScores.general.total)) * 100),
-      lifeskills: Math.round((subjectScores.lifeskills.correct / Math.max(1, subjectScores.lifeskills.total)) * 100),
+      math: Math.round((subjectWeights.math.earned / Math.max(1, subjectWeights.math.total)) * 100),
+      english: Math.round((subjectWeights.english.earned / Math.max(1, subjectWeights.english.total)) * 100),
+      general: Math.round((subjectWeights.general.earned / Math.max(1, subjectWeights.general.total)) * 100),
+      lifeskills: Math.round((subjectWeights.lifeskills.earned / Math.max(1, subjectWeights.lifeskills.total)) * 100),
     };
 
-    let level: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED' = 'INTERMEDIATE';
-    if (overallScore < 50) level = 'BEGINNER';
-    else if (overallScore >= 80) level = 'ADVANCED';
+    const subjectLevels: Record<SubjectId, LearningLevel> = {
+      math: scoreToLevel(breakdown.math),
+      english: scoreToLevel(breakdown.english),
+      general: scoreToLevel(breakdown.general),
+      lifeskills: scoreToLevel(breakdown.lifeskills),
+    };
+
+    const recommendedLevel = scoreToLevel(overallScore);
+
+    const strengths = (Object.keys(subjectLevels) as SubjectId[])
+      .filter((id) => subjectLevels[id] !== 'BEGINNER')
+      .map((id) => `${SUBJECT_NAMES[id]} (${subjectLevels[id].charAt(0) + subjectLevels[id].slice(1).toLowerCase()})`);
+
+    const supportAreas = (Object.keys(subjectLevels) as SubjectId[])
+      .filter((id) => subjectLevels[id] === 'BEGINNER')
+      .map((id) => `${SUBJECT_NAMES[id]} foundation practice`);
 
     return {
       completedAt: new Date().toISOString(),
       overallScore,
       subjectBreakdown: breakdown,
-      recommendedLevel: level,
-      recommendedStartingPath: 'Visual Mathematics & Structured Routines',
-      personalizedStrengths: [
-        'Visual pattern recognition',
-        'Clear sensory self-awareness',
-        'Strong focus in calm environments',
-      ],
-      areasToSupport: [
-        'Multi-step math word sequences',
-        'Abstract expressions practice',
-      ],
+      subjectLevels,
+      answers,
+      recommendedLevel,
+      recommendedStartingPath:
+        supportAreas.length > 0
+          ? `Foundations in ${supportAreas.join(', ')}`
+          : 'Balanced Multi-Subject Growth Path',
+      personalizedStrengths:
+        strengths.length > 0 ? strengths : ['Steady curiosity across foundational topics'],
+      areasToSupport:
+        supportAreas.length > 0 ? supportAreas : ['Deeper challenge extensions across subjects'],
       suggestedDailyPaceMinutes: 15,
     };
+  }
+
+  async submitOnboardingAssessment(
+    userId: string | undefined,
+    answers: Record<string, string>
+  ): Promise<AssessmentResult> {
+    const result = await this.calculateResults(answers);
+
+    if (userId) {
+      const record: OnboardingAssessmentRecord = {
+        userId,
+        answers,
+        result,
+        subjectLevels: result.subjectLevels,
+        onboardingAssessmentCompleted: true,
+      };
+
+      const token = authService.getCurrentSession()?.token;
+      await request('/assessments/onboarding', {
+        method: 'POST',
+        body: record,
+        token,
+        timeoutMs: 2500,
+      });
+
+      const store = await getItem<Record<string, OnboardingAssessmentRecord>>(
+        StorageKeys.ONBOARDING_ASSESSMENT,
+        {}
+      );
+      await setItem(StorageKeys.ONBOARDING_ASSESSMENT, {
+        ...(store && typeof store === 'object' ? store : {}),
+        [userId]: record,
+      });
+
+      await authService.updateStudentProfile({
+        learningLevel: result.recommendedLevel,
+        unlockedLevels: [result.recommendedLevel],
+        completedLevels: [],
+        learningJourneyCompleted: false,
+        subjectLevels: result.subjectLevels,
+        onboardingAssessmentCompleted: true,
+        onboardingAssessmentResult: result,
+      });
+
+      // Award 50 XP once for eligible completed assessment
+      await xpService.awardReward({
+        userId,
+        type: 'ASSESSMENT_COMPLETION',
+        referenceKey: 'assessment:onboarding',
+        description: 'Completed onboarding learning level assessment',
+        countsForStreak: true,
+        incrementAssessments: 1,
+        incrementEligibleActivities: 1,
+      });
+
+      // Award +20 XP perfect score bonus once when saved score confirms 100%
+      if (result.overallScore === 100) {
+        await xpService.awardReward({
+          userId,
+          type: 'PERFECT_TEST_BONUS',
+          referenceKey: 'assessment_perfect:onboarding',
+          description: 'Perfect score bonus on onboarding assessment',
+          incrementPerfectScores: 1,
+        });
+      }
+
+      await learningService.syncAndEvaluateAchievements(userId);
+    }
+
+    return result;
+  }
+
+  async getSavedOnboardingAssessment(
+    userId?: string
+  ): Promise<OnboardingAssessmentRecord | null> {
+    if (!userId) return null;
+    const token = authService.getCurrentSession()?.token;
+
+    const apiRes = await request<OnboardingAssessmentRecord>(
+      `/assessments/onboarding?userId=${encodeURIComponent(userId)}`,
+      { method: 'GET', token, timeoutMs: 2500 }
+    );
+    if (!apiRes.error && apiRes.data && apiRes.data.onboardingAssessmentCompleted) {
+      return apiRes.data;
+    }
+
+    const store = await getItem<Record<string, OnboardingAssessmentRecord>>(
+      StorageKeys.ONBOARDING_ASSESSMENT,
+      {}
+    );
+    return store && typeof store === 'object' ? store[userId] || null : null;
   }
 }
 

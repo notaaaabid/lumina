@@ -48,7 +48,7 @@ export default function TeacherAvailabilityScreen() {
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         {/* Buffer Info Box */}
         <View style={styles.bufferBox}>
-          <Ionicons name="time" size={20} color={Colors.blueDark} style={{ marginRight: 8 }} />
+          <Ionicons name="time" size={20} color={Colors.lavenderDark} style={{ marginRight: 8 }} />
           <Text style={styles.bufferText}>
             15-minute sensory buffer automatically added between sessions.
           </Text>
@@ -98,7 +98,7 @@ export default function TeacherAvailabilityScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
   },
   scrollContent: {
     padding: 16,
@@ -107,16 +107,16 @@ const styles = StyleSheet.create({
   bufferBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.blueLight,
+    backgroundColor: Colors.lavenderSoft,
     padding: 14,
-    borderRadius: Radius.lg,
-    borderWidth: 1.5,
-    borderColor: '#CCE7FF',
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    borderColor: Colors.lavenderLight,
     marginBottom: 16,
   },
   bufferText: {
     ...Typography.caption,
-    color: Colors.blueDark,
+    color: Colors.lavenderDark,
     fontWeight: '700',
     flex: 1,
   },
@@ -124,10 +124,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: Radius.xl,
     padding: 18,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 12,
-    ...Shadows.subtle,
+    ...Shadows.card,
   },
   dayHeader: {
     flexDirection: 'row',
@@ -137,19 +137,19 @@ const styles = StyleSheet.create({
   },
   dayName: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   toggleBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 5,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
     borderRadius: Radius.full,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: Colors.surfaceMuted,
     borderWidth: 1,
     borderColor: Colors.border,
   },
   toggleBtnActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primaryDark,
+    backgroundColor: Colors.ink,
+    borderColor: Colors.ink,
   },
   toggleText: {
     ...Typography.small,
@@ -162,16 +162,16 @@ const styles = StyleSheet.create({
   slotPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F8F9FA',
+    backgroundColor: Colors.surfaceMuted,
     padding: 10,
-    borderRadius: Radius.md,
+    borderRadius: Radius.lg,
     borderWidth: 1,
     borderColor: Colors.border,
   },
   slotText: {
     ...Typography.caption,
     fontWeight: '700',
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   dayOffText: {
     ...Typography.caption,

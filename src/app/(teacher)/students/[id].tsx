@@ -87,8 +87,8 @@ export default function TeacherStudentDetailScreen() {
                 <View style={styles.pill}>
                   <Text style={styles.pillText}>{student.totalXP} Total XP</Text>
                 </View>
-                <View style={[styles.pill, { backgroundColor: '#EAF6FF' }]}>
-                  <Text style={[styles.pillText, { color: Colors.blueDark }]}>
+                <View style={[styles.pill, { backgroundColor: Colors.skyLight }]}>
+                  <Text style={[styles.pillText, { color: Colors.skyDark }]}>
                     {student.completedLessons} Lessons Finished
                   </Text>
                 </View>
@@ -132,7 +132,7 @@ export default function TeacherStudentDetailScreen() {
               <Text style={styles.progressName}>Mathematics</Text>
               <Text style={styles.progressVal}>{student.curriculumProgress.math}%</Text>
             </View>
-            <ProgressBar progressPercent={student.curriculumProgress.math} color={Colors.blue} height={8} />
+            <ProgressBar progressPercent={student.curriculumProgress.math} color={Colors.sky} height={8} />
           </View>
 
           <View style={styles.progressItem}>
@@ -140,7 +140,7 @@ export default function TeacherStudentDetailScreen() {
               <Text style={styles.progressName}>English & Literacy</Text>
               <Text style={styles.progressVal}>{student.curriculumProgress.english}%</Text>
             </View>
-            <ProgressBar progressPercent={student.curriculumProgress.english} color={Colors.purple} height={8} />
+            <ProgressBar progressPercent={student.curriculumProgress.english} color={Colors.lavender} height={8} />
           </View>
 
           <View style={styles.progressItem}>
@@ -148,14 +148,14 @@ export default function TeacherStudentDetailScreen() {
               <Text style={styles.progressName}>Life Skills & Routine</Text>
               <Text style={styles.progressVal}>{student.curriculumProgress.lifeskills}%</Text>
             </View>
-            <ProgressBar progressPercent={student.curriculumProgress.lifeskills} color={Colors.orange} height={8} />
+            <ProgressBar progressPercent={student.curriculumProgress.lifeskills} color={Colors.peach} height={8} />
           </View>
         </View>
 
         {/* Confidential Clinical / Teacher Notes */}
-        <View style={[styles.card, { borderColor: Colors.teal }]}>
+        <View style={[styles.card, { borderColor: Colors.lavender }]}>
           <View style={styles.notesHeader}>
-            <Ionicons name="lock-closed" size={16} color={Colors.tealDark} style={{ marginRight: 6 }} />
+            <Ionicons name="lock-closed" size={16} color={Colors.lavenderDark} style={{ marginRight: 6 }} />
             <Text style={styles.notesTitle}>Confidential Teacher Notes</Text>
           </View>
           <Text style={styles.notesDesc}>{student.privateClinicalNotes}</Text>
@@ -168,7 +168,7 @@ export default function TeacherStudentDetailScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
   },
   scrollContent: {
     padding: 16,
@@ -191,17 +191,17 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   lockCircle: {
-    width: 90,
-    height: 90,
+    width: 84,
+    height: 84,
     borderRadius: Radius.full,
-    backgroundColor: '#FEECEC',
+    backgroundColor: Colors.redLight,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 16,
   },
   unauthTitle: {
     ...Typography.heading,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 8,
     textAlign: 'center',
   },
@@ -214,9 +214,9 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: Radius.xxl,
     padding: 18,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 16,
     ...Shadows.card,
@@ -230,16 +230,16 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: Radius.full,
-    backgroundColor: '#EDF8E9',
+    backgroundColor: Colors.mintLight,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 14,
     borderWidth: 1.5,
-    borderColor: Colors.primary,
+    borderColor: Colors.mint,
   },
   name: {
     ...Typography.title,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   subText: {
     ...Typography.caption,
@@ -252,15 +252,15 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   pill: {
-    backgroundColor: '#F0F9ED',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: Radius.sm,
+    backgroundColor: Colors.lavenderLight,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: Radius.full,
   },
   pillText: {
     ...Typography.small,
     fontWeight: '800',
-    color: Colors.primaryDark,
+    color: Colors.lavenderDark,
     fontSize: 10,
   },
   actionRow: {
@@ -271,7 +271,7 @@ const styles = StyleSheet.create({
   },
   cardTitle: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 12,
   },
   prefRow: {
@@ -295,7 +295,7 @@ const styles = StyleSheet.create({
   progressName: {
     ...Typography.caption,
     fontWeight: '700',
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   progressVal: {
     ...Typography.small,
@@ -309,11 +309,11 @@ const styles = StyleSheet.create({
   },
   notesTitle: {
     ...Typography.subtitle,
-    color: Colors.tealDark,
+    color: Colors.lavenderDark,
   },
   notesDesc: {
     ...Typography.body,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     lineHeight: 22,
     fontStyle: 'italic',
   },

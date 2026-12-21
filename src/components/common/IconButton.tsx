@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, View, ViewStyle } from 'react-native';
-import * as Haptics from 'expo-haptics';
-import { Radius, Shadows, Spacing } from '../../constants/theme';
+import { Pressable, StyleSheet, ViewStyle } from 'react-native';
+import { Colors, Radius, Shadows } from '../../constants/theme';
 import { useAccessibility } from '../../context/AccessibilityContext';
 
 export interface IconButtonProps {
@@ -19,10 +18,9 @@ export interface IconButtonProps {
 export const IconButton: React.FC<IconButtonProps> = ({
   icon,
   onPress,
-  size = 48,
+  size = 44,
   backgroundColor = '#FFFFFF',
-  borderColor = '#E5E5E5',
-  bevelColor = '#D5D5D5',
+  borderColor = Colors.border,
   disabled = false,
   style,
   accessibilityLabel,
@@ -33,64 +31,40 @@ export const IconButton: React.FC<IconButtonProps> = ({
   const handlePressIn = () => {
     if (disabled) return;
     setPressed(true);
-    if (settings.hapticFeedback) {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    }
-  };
-
-  const handlePressOut = () => {
-    setPressed(false);
   };
 
   return (
-    <View style={[{ width: size, height: size + Shadows.buttonBevel }, style]}>
-      {/* Bevel */}
-      <View
-        style={[
-          styles.bevel,
-          {
-            backgroundColor: bevelColor,
-            borderRadius: Radius.full,
-          },
-        ]}
-      />
-      <Pressable
-        onPressIn={handlePressIn}
-        onPressOut={handlePressOut}
-        onPress={onPress}
-        disabled={disabled}
-        accessibilityRole="button"
-        accessibilityLabel={accessibilityLabel}
-        accessibilityState={{ disabled }}
-        style={[
-          styles.surface,
-          {
-            width: size,
-            height: size,
-            backgroundColor,
-            borderColor,
-            borderRadius: Radius.full,
-            transform: [{ translateY: pressed ? Shadows.buttonBevel : 0 }],
-          },
-        ]}
-      >
-        {icon}
-      </Pressable>
-    </View>
+    <Pressable
+      onPressIn={handlePressIn}
+      onPressOut={() => setPressed(false)}
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ disabled }}
+      style={[
+        styles.surface,
+        {
+          width: size,
+          height: size,
+          backgroundColor,
+          borderColor: settings.highContrast ? Colors.highContrast.border : borderColor,
+          borderRadius: Radius.full,
+          opacity: pressed ? 0.85 : 1,
+        },
+        style,
+      ]}
+    >
+      {icon}
+    </Pressable>
   );
 };
 
 const styles = StyleSheet.create({
-  bevel: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: Shadows.buttonBevel,
-    bottom: 0,
-  },
   surface: {
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 2,
+    borderWidth: 1.5,
+    ...Shadows.subtle,
   },
 });

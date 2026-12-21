@@ -1,10 +1,28 @@
 import React from 'react';
-import { View, Text, StyleSheet, Pressable } from 'react-native';
+import { View, Text, StyleSheet, Pressable, Image } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, Radius, Typography, Shadows, Spacing } from '../../constants/theme';
+import { Colors, Radius, Typography, Shadows } from '../../constants/theme';
 import { TeacherListItem } from '../../services/teachers/teacherService';
 import { PrimaryButton } from '../common/PrimaryButton';
 import { useAccessibility } from '../../context/AccessibilityContext';
+import { SubjectId } from '../../types';
+
+const SUBJECT_LABELS: Record<SubjectId, string> = {
+  math: 'Mathematics',
+  english: 'English',
+  general: 'General Knowledge',
+  lifeskills: 'Life Skills',
+};
+
+function isImageUri(val?: string): boolean {
+  return Boolean(
+    val &&
+      (val.startsWith('http://') ||
+        val.startsWith('https://') ||
+        val.startsWith('data:') ||
+        val.startsWith('/'))
+  );
+}
 
 export interface TeacherCardProps {
   teacher: TeacherListItem;
@@ -19,16 +37,24 @@ export const TeacherCard: React.FC<TeacherCardProps> = ({
 }) => {
   const { settings } = useAccessibility();
 
+  const availabilityText =
+    teacher.nextSlotText ||
+    (teacher.availableDays.length > 0 ? teacher.availableDays.join(', ') : null);
+
   return (
     <Pressable
       onPress={onPressProfile}
       style={styles.card}
       accessibilityRole="button"
-      accessibilityLabel={`Teacher ${teacher.name}, ${teacher.specialization}. Rating ${teacher.rating}.`}
+      accessibilityLabel={`Teacher ${teacher.name}${teacher.specialization ? `, ${teacher.specialization}` : ''}.`}
     >
       <View style={styles.topRow}>
         <View style={styles.avatarWrap}>
-          <Text style={styles.avatarEmoji}>{teacher.avatar}</Text>
+          {isImageUri(teacher.avatar) ? (
+            <Image source={{ uri: teacher.avatar }} style={styles.avatarImage} />
+          ) : (
+            <Text style={styles.avatarEmoji}>{teacher.avatar}</Text>
+          )}
         </View>
 
         <View style={styles.infoCol}>
@@ -41,45 +67,80 @@ export const TeacherCard: React.FC<TeacherCardProps> = ({
             >
               {teacher.name}
             </Text>
-            <View style={styles.ratingBadge}>
-              <Ionicons name="star" size={13} color="#E5B200" />
-              <Text style={styles.ratingText}>{teacher.rating}</Text>
-            </View>
+            {typeof teacher.rating === 'number' && teacher.rating > 0 ? (
+              <View style={styles.ratingBadge}>
+                <Ionicons name="star" size={12} color={Colors.butterDark} />
+                <Text style={styles.ratingText}>{teacher.rating}</Text>
+              </View>
+            ) : null}
           </View>
-          <Text style={styles.title} numberOfLines={1}>
-            {teacher.title}
-          </Text>
-          <Text style={styles.specialization} numberOfLines={1}>
-            🎯 {teacher.specialization}
-          </Text>
+          {teacher.title ? (
+            <Text style={styles.title} numberOfLines={1}>
+              {teacher.title}
+            </Text>
+          ) : null}
+          {teacher.specialization ? (
+            <Text style={styles.specialization} numberOfLines={1}>
+              {teacher.specialization}
+            </Text>
+          ) : null}
         </View>
       </View>
 
-      <Text style={styles.aboutSnippet} numberOfLines={2}>
-        {teacher.about}
-      </Text>
+      {teacher.subjects.length > 0 ? (
+        <View style={styles.subjectsRow}>
+          {teacher.subjects.map((sub) => (
+            <View key={sub} style={styles.subjectChip}>
+              <Text style={styles.subjectChipText}>{SUBJECT_LABELS[sub] || sub}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+
+      {teacher.about ? (
+        <Text style={styles.aboutSnippet} numberOfLines={2}>
+          {teacher.about}
+        </Text>
+      ) : null}
 
       {/* Teaching Style & Experience */}
-      <View style={styles.metaRow}>
-        <View style={styles.styleBadge}>
-          <Ionicons name="sparkles" size={12} color={Colors.tealDark} style={{ marginRight: 4 }} />
-          <Text style={styles.styleText} numberOfLines={1}>
-            {teacher.teachingStyle}
-          </Text>
+      {teacher.teachingStyle || typeof teacher.experienceYears === 'number' ? (
+        <View style={styles.metaRow}>
+          {teacher.teachingStyle ? (
+            <View style={styles.styleBadge}>
+              <Ionicons name="sparkles" size={12} color={Colors.lavenderDark} style={{ marginRight: 4 }} />
+              <Text style={styles.styleText} numberOfLines={1}>
+                {teacher.teachingStyle}
+              </Text>
+            </View>
+          ) : (
+            <View style={{ flex: 1 }} />
+          )}
+          {typeof teacher.experienceYears === 'number' ? (
+            <Text style={styles.expText}>{teacher.experienceYears} yrs exp</Text>
+          ) : null}
         </View>
-        <Text style={styles.expText}>{teacher.experienceYears} yrs exp</Text>
-      </View>
+      ) : null}
 
       {/* Footer Booking Bar */}
       <View style={styles.footerRow}>
         <View style={styles.slotCol}>
-          <Text style={styles.slotLabel}>NEXT AVAILABLE</Text>
-          <Text style={styles.slotTime}>{teacher.nextSlotText}</Text>
+          {availabilityText ? (
+            <>
+              <Text style={styles.slotLabel}>AVAILABILITY</Text>
+              <Text style={styles.slotTime} numberOfLines={1}>
+                {availabilityText}
+              </Text>
+            </>
+          ) : (
+            <Text style={styles.slotTime}>Active Teacher</Text>
+          )}
         </View>
         <PrimaryButton
-          title="Book Session"
+          title="Book"
           onPress={onBook}
           size="small"
+          trailingIcon={<Ionicons name="arrow-forward" size={15} color="#FFFFFF" />}
           style={styles.bookBtn}
         />
       </View>
@@ -92,7 +153,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: Radius.xl,
     padding: 16,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 14,
     ...Shadows.card,
@@ -100,21 +161,24 @@ const styles = StyleSheet.create({
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 10,
   },
   avatarWrap: {
     width: 60,
     height: 60,
     borderRadius: Radius.lg,
-    backgroundColor: '#EAF6FF',
+    backgroundColor: Colors.lavenderLight,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 14,
-    borderWidth: 1,
-    borderColor: '#CCE7FF',
+    overflow: 'hidden',
+  },
+  avatarImage: {
+    width: '100%',
+    height: '100%',
   },
   avatarEmoji: {
-    fontSize: 32,
+    fontSize: 30,
   },
   infoCol: {
     flex: 1,
@@ -123,24 +187,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
   name: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     flex: 1,
   },
   ratingBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFF9E5',
+    backgroundColor: Colors.butterLight,
     paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: Radius.sm,
+    paddingVertical: 3,
+    borderRadius: Radius.full,
   },
   ratingText: {
     ...Typography.small,
     fontWeight: '800',
-    color: '#8A6200',
+    color: Colors.butterDark,
     marginLeft: 3,
   },
   title: {
@@ -150,8 +215,25 @@ const styles = StyleSheet.create({
   },
   specialization: {
     ...Typography.small,
-    color: Colors.primaryDark,
+    color: Colors.lavenderDark,
     marginTop: 3,
+    fontWeight: '700',
+  },
+  subjectsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 10,
+  },
+  subjectChip: {
+    backgroundColor: Colors.surfaceMuted,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: Radius.full,
+  },
+  subjectChipText: {
+    ...Typography.small,
+    color: Colors.ink,
     fontWeight: '700',
   },
   aboutSnippet: {
@@ -169,22 +251,23 @@ const styles = StyleSheet.create({
   styleBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.tealLight,
+    backgroundColor: Colors.lavenderSoft,
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 5,
     borderRadius: Radius.full,
     flex: 1,
     marginRight: 8,
   },
   styleText: {
     ...Typography.small,
-    color: Colors.tealDark,
+    color: Colors.lavenderDark,
     fontWeight: '600',
     flex: 1,
   },
   expText: {
     ...Typography.small,
     color: Colors.textMuted,
+    fontWeight: '700',
   },
   footerRow: {
     flexDirection: 'row',
@@ -193,6 +276,7 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     borderTopWidth: 1,
     borderTopColor: Colors.divider,
+    gap: 10,
   },
   slotCol: {
     flex: 1,
@@ -205,10 +289,10 @@ const styles = StyleSheet.create({
   slotTime: {
     ...Typography.caption,
     fontWeight: '800',
-    color: Colors.primaryDark,
+    color: Colors.mintDark,
     marginTop: 1,
   },
   bookBtn: {
-    width: 140,
+    minWidth: 104,
   },
 });

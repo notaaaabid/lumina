@@ -5,6 +5,7 @@ import {
   StyleSheet,
   ScrollView,
   Pressable,
+  Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -13,12 +14,13 @@ import { Colors, Radius, Typography, Shadows, Spacing } from '../../../constants
 import { Header } from '../../../components/navigation/Header';
 import { PrimaryButton } from '../../../components/common/PrimaryButton';
 import { SecondaryButton } from '../../../components/common/SecondaryButton';
+import { EmptyState } from '../../../components/common/EmptyState';
 import { useAccessibility } from '../../../context/AccessibilityContext';
 import { useToast } from '../../../context/ToastContext';
 import {
   teacherService,
   TeacherListItem,
-  MOCK_TEACHERS,
+  isTeacherActive,
 } from '../../../services/teachers/teacherService';
 import { SubjectId } from '../../../types';
 
@@ -35,11 +37,12 @@ const TIME_SLOTS = [
 ];
 
 export default function TeacherProfileDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const teacherId = id || 'tch_sarah_jenkins';
+  const { id, book } = useLocalSearchParams<{ id: string; book?: string }>();
+  const teacherId = id || '';
 
-  const [teacher, setTeacher] = useState<TeacherListItem>(MOCK_TEACHERS[0]);
-  const [isBookingOpen, setIsBookingOpen] = useState(false);
+  const [teacher, setTeacher] = useState<TeacherListItem | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [isBookingOpen, setIsBookingOpen] = useState(book === '1');
   const [selectedSubject, setSelectedSubject] = useState<SubjectId>('math');
   const [selectedDate, setSelectedDate] = useState('d1');
   const [selectedTimeSlot, setSelectedTimeSlot] = useState('t1');
@@ -47,26 +50,79 @@ export default function TeacherProfileDetailScreen() {
   const [bookingLoading, setBookingLoading] = useState(false);
 
   const { settings } = useAccessibility();
-  const { showSuccess } = useToast();
+  const { showSuccess, showError } = useToast();
 
   useEffect(() => {
-    teacherService.getTeacherById(teacherId).then((t) => {
-      if (t) setTeacher(t);
-    });
-  }, [teacherId]);
+    if (!teacherId) {
+      setLoading(false);
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    teacherService
+      .getTeacherById(teacherId)
+      .then((t) => {
+        if (!active) return;
+        setTeacher(t || null);
+        if (t?.subjects?.length) {
+          setSelectedSubject(t.subjects[0]);
+        }
+        if (book === '1' && t && isTeacherActive(t)) {
+          setIsBookingOpen(true);
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [teacherId, book]);
 
   const handleConfirmBooking = async () => {
+    if (!teacher) return;
     setBookingLoading(true);
-    await teacherService.bookSession({
+    const res = await teacherService.bookSession({
       teacherId: teacher.id,
       subjectId: selectedSubject,
       dateText: DATES_AVAILABLE.find((d) => d.id === selectedDate)?.label || 'Today',
       timeSlotText: TIME_SLOTS.find((t) => t.id === selectedTimeSlot)?.time || '10:00 AM',
     });
     setBookingLoading(false);
+    if (!res.success) {
+      showError('Booking unavailable', res.error || 'Could not complete booking right now.');
+      return;
+    }
     setBookingSuccess(true);
     showSuccess("You're all set! 🎉", 'Your video consultation was confirmed.');
   };
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <Header title="Teacher Profile" showBack />
+        <View style={{ padding: 24, alignItems: 'center' }}>
+          <Text style={styles.aboutText}>Loading teacher profile...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!teacher || !isTeacherActive(teacher)) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <Header title="Teacher Profile" showBack />
+        <View style={{ padding: 24 }}>
+          <EmptyState
+            title="Teacher unavailable"
+            message="This teacher profile is currently inactive or unavailable."
+            actionTitle="Browse Active Teachers"
+            onAction={() => router.replace('/(student)/teachers')}
+          />
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   // Success view
   if (bookingSuccess) {
@@ -102,7 +158,7 @@ export default function TeacherProfileDetailScreen() {
 
           <PrimaryButton
             title="VIEW MY SESSIONS"
-            onPress={() => router.replace('/(student)/teachers')}
+            onPress={() => router.replace('/(student)/teachers?tab=sessions' as any)}
             size="large"
             style={{ width: '100%', maxWidth: 360, marginTop: 20 }}
           />
@@ -127,7 +183,17 @@ export default function TeacherProfileDetailScreen() {
         <View style={styles.card}>
           <View style={styles.topRow}>
             <View style={styles.avatarWrap}>
-              <Text style={styles.avatarEmoji}>{teacher.avatar}</Text>
+              {teacher.avatar.startsWith('http://') ||
+              teacher.avatar.startsWith('https://') ||
+              teacher.avatar.startsWith('data:') ||
+              teacher.avatar.startsWith('/') ? (
+                <Image
+                  source={{ uri: teacher.avatar }}
+                  style={{ width: '100%', height: '100%', borderRadius: Radius.xl }}
+                />
+              ) : (
+                <Text style={styles.avatarEmoji}>{teacher.avatar}</Text>
+              )}
             </View>
             <View style={{ flex: 1 }}>
               <Text
@@ -138,43 +204,73 @@ export default function TeacherProfileDetailScreen() {
               >
                 {teacher.name}
               </Text>
-              <Text style={styles.title}>{teacher.title}</Text>
-              <View style={styles.ratingBadge}>
-                <Ionicons name="star" size={14} color="#E5B200" />
-                <Text style={styles.ratingText}>
-                  {teacher.rating} ({teacher.totalReviews} reviews)
-                </Text>
+              {teacher.title ? <Text style={styles.title}>{teacher.title}</Text> : null}
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                {typeof teacher.rating === 'number' && teacher.rating > 0 ? (
+                  <View style={[styles.ratingBadge, { marginTop: 0 }]}>
+                    <Ionicons name="star" size={14} color="#E5B200" />
+                    <Text style={styles.ratingText}>
+                      {teacher.rating}
+                      {teacher.totalReviews ? ` (${teacher.totalReviews} reviews)` : ''}
+                    </Text>
+                  </View>
+                ) : null}
+                {typeof teacher.experienceYears === 'number' ? (
+                  <View style={[styles.ratingBadge, { marginTop: 0, backgroundColor: Colors.skyLight }]}>
+                    <Text style={[styles.ratingText, { color: Colors.skyDark, marginLeft: 0 }]}>
+                      {teacher.experienceYears} yrs experience
+                    </Text>
+                  </View>
+                ) : null}
               </View>
             </View>
           </View>
 
-          <Text style={styles.sectionHeader}>About Educator</Text>
-          <Text style={styles.aboutText}>{teacher.about}</Text>
+          {teacher.about ? (
+            <>
+              <Text style={styles.sectionHeader}>About Educator</Text>
+              <Text style={styles.aboutText}>{teacher.about}</Text>
+            </>
+          ) : null}
 
-          <Text style={styles.sectionHeader}>Teaching Approach</Text>
-          <View style={styles.stylePill}>
-            <Ionicons name="sparkles" size={14} color={Colors.tealDark} style={{ marginRight: 6 }} />
-            <Text style={styles.styleText}>{teacher.teachingStyle}</Text>
-          </View>
-
-          <Text style={styles.sectionHeader}>Subjects Supported</Text>
-          <View style={styles.subjectsRow}>
-            {teacher.subjects.map((sub) => (
-              <View key={sub} style={styles.subChip}>
-                <Text style={styles.subChipText}>✓ {sub.toUpperCase()}</Text>
+          {teacher.teachingStyle ? (
+            <>
+              <Text style={styles.sectionHeader}>Teaching Approach</Text>
+              <View style={styles.stylePill}>
+                <Ionicons name="sparkles" size={14} color={Colors.tealDark} style={{ marginRight: 6 }} />
+                <Text style={styles.styleText}>{teacher.teachingStyle}</Text>
               </View>
-            ))}
-          </View>
+            </>
+          ) : null}
 
-          <Text style={styles.sectionHeader}>Typical Availability</Text>
-          <Text style={styles.availText}>Days: {teacher.availableDays.join(', ')}</Text>
+          {teacher.subjects.length > 0 ? (
+            <>
+              <Text style={styles.sectionHeader}>Subjects Supported</Text>
+              <View style={styles.subjectsRow}>
+                {teacher.subjects.map((sub) => (
+                  <View key={sub} style={styles.subChip}>
+                    <Text style={styles.subChipText}>✓ {sub.toUpperCase()}</Text>
+                  </View>
+                ))}
+              </View>
+            </>
+          ) : null}
+
+          {teacher.availableDays.length > 0 || teacher.nextSlotText ? (
+            <>
+              <Text style={styles.sectionHeader}>Typical Availability</Text>
+              <Text style={styles.availText}>
+                {teacher.nextSlotText || `Days: ${teacher.availableDays.join(', ')}`}
+              </Text>
+            </>
+          ) : null}
         </View>
 
         {/* Booking Form (or Open Booking button) */}
         {!isBookingOpen ? (
           <View style={styles.actionCard}>
             <PrimaryButton
-              title="BOOK 1-ON-1 SESSION"
+              title="Book"
               onPress={() => setIsBookingOpen(true)}
               size="large"
             />
@@ -295,7 +391,7 @@ export default function TeacherProfileDetailScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
   },
   scrollContent: {
     padding: 16,
@@ -303,9 +399,9 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: Radius.xxl,
     padding: 20,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 16,
     ...Shadows.card,
@@ -319,19 +415,17 @@ const styles = StyleSheet.create({
     width: 70,
     height: 70,
     borderRadius: Radius.xl,
-    backgroundColor: '#EAF6FF',
+    backgroundColor: Colors.lavenderLight,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 14,
-    borderWidth: 1.5,
-    borderColor: '#CCE7FF',
   },
   avatarEmoji: {
-    fontSize: 38,
+    fontSize: 36,
   },
   name: {
     ...Typography.title,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   title: {
     ...Typography.caption,
@@ -341,22 +435,22 @@ const styles = StyleSheet.create({
   ratingBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFF9E5',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: Radius.sm,
+    backgroundColor: Colors.butterLight,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: Radius.full,
     alignSelf: 'flex-start',
     marginTop: 6,
   },
   ratingText: {
     ...Typography.small,
     fontWeight: '800',
-    color: '#8A6200',
+    color: Colors.butterDark,
     marginLeft: 4,
   },
   sectionHeader: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginTop: 14,
     marginBottom: 6,
   },
@@ -368,15 +462,15 @@ const styles = StyleSheet.create({
   stylePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.tealLight,
+    backgroundColor: Colors.lavenderSoft,
     paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingVertical: 7,
     borderRadius: Radius.full,
     alignSelf: 'flex-start',
   },
   styleText: {
     ...Typography.caption,
-    color: Colors.tealDark,
+    color: Colors.lavenderDark,
     fontWeight: '700',
   },
   subjectsRow: {
@@ -385,15 +479,15 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   subChip: {
-    backgroundColor: '#F3F4F6',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: Radius.sm,
+    backgroundColor: Colors.surfaceMuted,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: Radius.full,
   },
   subChipText: {
     ...Typography.small,
     fontWeight: '800',
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   availText: {
     ...Typography.body,
@@ -404,15 +498,15 @@ const styles = StyleSheet.create({
   },
   bookingCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: Radius.xxl,
     padding: 20,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     ...Shadows.card,
   },
   bookingTitle: {
     ...Typography.heading,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginBottom: 4,
   },
   bookingSub: {
@@ -434,23 +528,24 @@ const styles = StyleSheet.create({
   selectBox: {
     flex: 1,
     backgroundColor: '#FFFFFF',
-    borderWidth: 2,
+    borderWidth: 1.5,
     borderColor: Colors.border,
-    borderRadius: Radius.lg,
+    borderRadius: Radius.xl,
     paddingVertical: 12,
     alignItems: 'center',
   },
   selectBoxActive: {
-    borderColor: Colors.primary,
-    backgroundColor: '#F0F9ED',
+    borderColor: Colors.ink,
+    borderWidth: 2,
+    backgroundColor: Colors.lavenderSoft,
   },
   selectBoxText: {
     ...Typography.caption,
     fontWeight: '700',
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   selectBoxTextActive: {
-    color: Colors.primaryDark,
+    color: Colors.ink,
     fontWeight: '800',
   },
   selectBoxSub: {
@@ -466,21 +561,22 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderWidth: 1.5,
     borderColor: Colors.border,
-    borderRadius: Radius.md,
+    borderRadius: Radius.xl,
     paddingHorizontal: 14,
     paddingVertical: 12,
   },
   timeSlotRowActive: {
-    borderColor: Colors.primary,
-    backgroundColor: '#F0F9ED',
+    borderColor: Colors.ink,
+    borderWidth: 2,
+    backgroundColor: Colors.lavenderSoft,
   },
   timeSlotUnavailable: {
-    backgroundColor: '#FAFAFA',
-    borderColor: '#EEEEEE',
+    backgroundColor: Colors.surfaceMuted,
+    borderColor: Colors.border,
   },
   timeSlotText: {
     ...Typography.body,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   slotStatus: {
     ...Typography.caption,
@@ -493,19 +589,19 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   successCircle: {
-    width: 100,
-    height: 100,
+    width: 96,
+    height: 96,
     borderRadius: Radius.full,
-    backgroundColor: '#E5F9D3',
+    backgroundColor: Colors.mint,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 20,
     borderWidth: 2,
-    borderColor: Colors.primary,
+    borderColor: Colors.ink,
   },
   successTitle: {
     ...Typography.display,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     textAlign: 'center',
     marginBottom: 8,
   },
@@ -519,12 +615,13 @@ const styles = StyleSheet.create({
   },
   bookingSummaryBox: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.lg,
+    borderRadius: Radius.xl,
     padding: 16,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     width: '100%',
     maxWidth: 360,
+    ...Shadows.card,
   },
   summaryLabel: {
     ...Typography.small,
@@ -535,6 +632,6 @@ const styles = StyleSheet.create({
   summaryVal: {
     ...Typography.body,
     fontWeight: '700',
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
 });

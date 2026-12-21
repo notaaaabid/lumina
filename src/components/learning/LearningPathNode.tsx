@@ -1,10 +1,9 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, Pressable, ViewStyle } from 'react-native';
+import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Radius, Typography, Shadows } from '../../constants/theme';
-import { LearningPathNode as PathNodeType, SubjectId } from '../../types';
+import { LearningPathNode as PathNodeType } from '../../types';
 import { useAccessibility } from '../../context/AccessibilityContext';
-import * as Haptics from 'expo-haptics';
 
 export interface LearningPathNodeProps {
   node: PathNodeType;
@@ -29,10 +28,10 @@ export const LearningPathNode: React.FC<LearningPathNodeProps> = ({
   const isCompleted = node.status === 'COMPLETED';
 
   const getNodeColor = () => {
-    if (isLocked) return { bg: '#E5E5E5', bevel: '#CECECE', text: '#AFAFAF' };
-    if (isCurrent) return { bg: subjectColor, bevel: darkColor, text: '#FFFFFF' };
-    if (isCompleted) return { bg: Colors.primary, bevel: Colors.primaryDark, text: '#FFFFFF' };
-    return { bg: '#FFFFFF', bevel: '#D5D5D5', text: Colors.textPrimary };
+    if (isLocked) return { bg: '#EFEFF5', border: '#E2E0EC', text: Colors.textMuted };
+    if (isCurrent) return { bg: Colors.ink, border: Colors.ink, text: '#FFFFFF' };
+    if (isCompleted) return { bg: Colors.mint, border: Colors.ink, text: Colors.ink };
+    return { bg: '#FFFFFF', border: Colors.border, text: Colors.ink };
   };
 
   const colors = getNodeColor();
@@ -47,9 +46,6 @@ export const LearningPathNode: React.FC<LearningPathNodeProps> = ({
   const handlePressIn = () => {
     if (isLocked) return;
     setPressed(true);
-    if (settings.hapticFeedback) {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    }
   };
 
   return (
@@ -58,49 +54,46 @@ export const LearningPathNode: React.FC<LearningPathNodeProps> = ({
       <View style={styles.row}>
         {/* Interactive Circle Button */}
         <View style={styles.circleOuter}>
-          {/* Active Glow Ring for Current Node */}
           {isCurrent ? (
             <View
               style={[
                 styles.glowRing,
-                { borderColor: subjectColor + '60' },
+                { borderColor: Colors.lavender },
               ]}
             />
           ) : null}
-
-          {/* 3D Bevel */}
-          <View
-            style={[
-              styles.bevel,
-              { backgroundColor: colors.bevel },
-            ]}
-          />
 
           <Pressable
             onPressIn={handlePressIn}
             onPressOut={() => setPressed(false)}
             onPress={isLocked ? undefined : onPress}
+            disabled={isLocked}
             accessibilityRole="button"
-            accessibilityLabel={`${node.title}, ${node.status}, ${node.starsEarned} stars.`}
+            accessibilityState={{ disabled: isLocked }}
+            accessibilityLabel={`${node.title}, ${isLocked ? 'Locked' : node.status}`}
             style={[
               styles.circleSurface,
               {
                 backgroundColor: colors.bg,
-                borderColor: isLocked ? '#D5D5D5' : colors.bevel,
-                transform: [{ translateY: pressed ? 4 : 0 }],
+                borderColor: colors.border,
+                opacity: pressed ? 0.88 : isLocked ? 0.78 : 1,
               },
             ]}
           >
-            <Ionicons name={getNodeIcon()} size={28} color={colors.text} />
+            <Ionicons name={getNodeIcon()} size={24} color={colors.text} />
           </Pressable>
         </View>
 
         {/* Node Information Card */}
         <Pressable
           onPress={isLocked ? undefined : onPress}
+          disabled={isLocked}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: isLocked }}
           style={[
             styles.infoCard,
-            isCurrent && { borderColor: subjectColor, borderWidth: 2 },
+            isCurrent && styles.infoCardActive,
+            isLocked && { backgroundColor: '#FAF9FC', opacity: 0.78 },
           ]}
         >
           <View style={styles.cardHeader}>
@@ -112,13 +105,17 @@ export const LearningPathNode: React.FC<LearningPathNodeProps> = ({
                     key={star}
                     name="star"
                     size={14}
-                    color={star <= node.starsEarned ? Colors.yellow : '#E0E0E0'}
+                    color={star <= node.starsEarned ? Colors.yellow : '#E2E0EC'}
                   />
                 ))}
               </View>
+            ) : isLocked ? (
+              <View style={[styles.statusPill, { backgroundColor: '#EFEFF5' }]}>
+                <Text style={[styles.statusText, { color: Colors.textMuted }]}>LOCKED</Text>
+              </View>
             ) : isCurrent ? (
-              <View style={[styles.statusPill, { backgroundColor: subjectColor + '20' }]}>
-                <Text style={[styles.statusText, { color: darkColor }]}>READY</Text>
+              <View style={[styles.statusPill, { backgroundColor: Colors.lavenderLight }]}>
+                <Text style={[styles.statusText, { color: Colors.lavenderDark }]}>ACTIVE</Text>
               </View>
             ) : null}
           </View>
@@ -155,7 +152,7 @@ export const LearningPathNode: React.FC<LearningPathNodeProps> = ({
           <View
             style={[
               styles.connectorLine,
-              { backgroundColor: isCompleted ? Colors.primary : '#E5E5E5' },
+              { backgroundColor: isCompleted ? Colors.mint : '#E8E6F0' },
             ]}
           />
         </View>
@@ -176,43 +173,41 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   circleOuter: {
-    width: 66,
-    height: 70,
+    width: 64,
+    height: 64,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
-    marginRight: 16,
+    marginRight: 14,
   },
   glowRing: {
     position: 'absolute',
-    width: 78,
-    height: 78,
+    width: 72,
+    height: 72,
     borderRadius: Radius.full,
-    borderWidth: 3,
-  },
-  bevel: {
-    position: 'absolute',
-    width: 66,
-    height: 66,
-    borderRadius: Radius.full,
-    top: 4,
+    borderWidth: 2.5,
   },
   circleSurface: {
-    width: 66,
-    height: 66,
+    width: 60,
+    height: 60,
     borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 2,
+    borderWidth: 1.5,
+    ...Shadows.subtle,
   },
   infoCard: {
     flex: 1,
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.lg,
+    borderRadius: Radius.xl,
     padding: 14,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
-    ...Shadows.subtle,
+    ...Shadows.card,
+  },
+  infoCardActive: {
+    borderColor: Colors.ink,
+    borderWidth: 1.5,
   },
   cardHeader: {
     flexDirection: 'row',
@@ -231,7 +226,7 @@ const styles = StyleSheet.create({
   statusPill: {
     paddingHorizontal: 8,
     paddingVertical: 2,
-    borderRadius: Radius.sm,
+    borderRadius: Radius.full,
   },
   statusText: {
     ...Typography.small,
@@ -240,7 +235,7 @@ const styles = StyleSheet.create({
   },
   title: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   description: {
     ...Typography.caption,
@@ -266,14 +261,14 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
   },
   connectorWrap: {
-    width: 66,
-    height: 32,
+    width: 64,
+    height: 28,
     alignItems: 'center',
     justifyContent: 'center',
     alignSelf: 'flex-start',
   },
   connectorLine: {
-    width: 6,
+    width: 4,
     height: '100%',
     borderRadius: Radius.full,
   },

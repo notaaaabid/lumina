@@ -1,5 +1,5 @@
 import React from 'react';
-import { Modal, View, Text, StyleSheet, Pressable } from 'react-native';
+import { Modal, View, Text, StyleSheet, Pressable, ViewStyle } from 'react-native';
 import { Colors, Radius, Typography, Shadows, Spacing } from '../../constants/theme';
 import { PrimaryButton } from './PrimaryButton';
 import { SecondaryButton } from './SecondaryButton';
@@ -17,6 +17,7 @@ export interface ConfirmationModalProps {
   onConfirm: () => void;
   onCancel: () => void;
   loading?: boolean;
+  confirmStyle?: ViewStyle;
 }
 
 export const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
@@ -27,10 +28,11 @@ export const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
   cancelLabel = 'Cancel',
   confirmVariant = 'primary',
   icon = 'help-circle-outline',
-  iconColor = Colors.primary,
+  iconColor = Colors.lavenderDark,
   onConfirm,
   onCancel,
   loading = false,
+  confirmStyle,
 }) => {
   return (
     <Modal
@@ -42,8 +44,8 @@ export const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
       <View style={styles.overlay}>
         <Pressable style={styles.backdrop} onPress={onCancel} />
         <View style={styles.card}>
-          <View style={[styles.iconCircle, { backgroundColor: iconColor + '20' }]}>
-            <Ionicons name={icon} size={32} color={iconColor} />
+          <View style={[styles.iconCircle, { backgroundColor: iconColor + '1F' }]}>
+            <Ionicons name={icon} size={30} color={iconColor} />
           </View>
 
           <Text style={styles.title}>{title}</Text>
@@ -53,14 +55,14 @@ export const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
             <SecondaryButton
               title={cancelLabel}
               onPress={onCancel}
-              style={{ flex: 1, marginRight: 8 }}
+              style={{ flex: 1, marginRight: 6 }}
               disabled={loading}
             />
             <PrimaryButton
               title={confirmLabel}
               onPress={onConfirm}
               variant={confirmVariant}
-              style={{ flex: 1, marginLeft: 8 }}
+              style={confirmStyle ? { flex: 1, marginLeft: 6, ...confirmStyle } : { flex: 1, marginLeft: 6 }}
               loading={loading}
             />
           </View>
@@ -73,7 +75,7 @@ export const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    backgroundColor: 'rgba(20, 20, 24, 0.45)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: Spacing.xl,
@@ -85,14 +87,16 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 380,
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: Radius.xxl,
     padding: Spacing.xl,
+    borderWidth: 1,
+    borderColor: Colors.border,
     alignItems: 'center',
     ...Shadows.medium,
   },
   iconCircle: {
-    width: 64,
-    height: 64,
+    width: 60,
+    height: 60,
     borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',
@@ -100,7 +104,7 @@ const styles = StyleSheet.create({
   },
   title: {
     ...Typography.title,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     textAlign: 'center',
     marginBottom: 8,
   },

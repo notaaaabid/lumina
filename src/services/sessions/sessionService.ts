@@ -5,86 +5,79 @@
 
 import { TeacherSession, SessionStatus, TeacherFeedback } from '../../types';
 import { getItem, setItem, StorageKeys } from '../../lib/storage';
+import { request } from '../../lib/apiClient';
+import { authService } from '../auth/authService';
+import { notificationService } from '../notifications/notificationService';
 
-export const INITIAL_SESSIONS: TeacherSession[] = [
-  {
-    id: 'sess_today_01',
-    teacherId: 'tch_sarah_jenkins',
-    teacherName: 'Sarah Jenkins, M.Ed.',
-    teacherAvatar: '👩‍🏫',
-    studentId: 'usr_student_alex_01',
-    studentName: 'Alex Rivera',
-    studentAvatar: '🌱',
-    subjectId: 'math',
-    topic: 'Visual Patterns & Calming Math Strategies',
-    date: 'Today at 3:00 PM',
-    rawDate: new Date().toISOString(),
-    durationMinutes: 45,
-    status: 'UPCOMING',
-    meetingRoomId: 'room_lumina_livekit_alpha_01',
-    notes: 'Focusing on 2s and 5s group counting with interactive visual blocks.',
-  },
-  {
-    id: 'sess_upcoming_02',
-    teacherId: 'tch_elena_rodriguez',
-    teacherName: 'Elena Rodriguez, BCBA',
-    teacherAvatar: '👩‍💼',
-    studentId: 'usr_student_alex_01',
-    studentName: 'Alex Rivera',
-    studentAvatar: '🌱',
-    subjectId: 'lifeskills',
-    topic: 'Calm Sensory Routines & Self-Advocacy',
-    date: 'Wednesday at 4:00 PM',
-    rawDate: new Date(Date.now() + 86400000 * 2).toISOString(),
-    durationMinutes: 45,
-    status: 'UPCOMING',
-    meetingRoomId: 'room_lumina_livekit_beta_02',
-  },
-  {
-    id: 'sess_past_01',
-    teacherId: 'tch_sarah_jenkins',
-    teacherName: 'Sarah Jenkins, M.Ed.',
-    teacherAvatar: '👩‍🏫',
-    studentId: 'usr_student_alex_01',
-    studentName: 'Alex Rivera',
-    studentAvatar: '🌱',
-    subjectId: 'math',
-    topic: 'Introduction to Visual Addition',
-    date: 'Last Friday at 2:00 PM',
-    rawDate: new Date(Date.now() - 86400000 * 3).toISOString(),
-    durationMinutes: 45,
-    status: 'COMPLETED',
-    meetingRoomId: 'room_lumina_livekit_old_01',
-    feedback: {
-      id: 'fb_01',
-      sessionId: 'sess_past_01',
-      studentId: 'usr_student_alex_01',
-      teacherId: 'tch_sarah_jenkins',
-      date: 'Jan 23, 2026',
-      understandingLevel: 'EXCELLENT',
-      difficultyPerceived: 'EASY',
-      studentVisibleNotes:
-        'Alex did a fantastic job recognizing patterns with colorful blocks! Wonderful focus and great self-regulation during our 45-minute lesson.',
-      privateTeacherNotes:
-        'Alex responded exceptionally well to the 3-step visual timer. Keep using high-contrast block cards for multi-step addition.',
-      recommendedPracticeSubject: 'math',
-      recommendedTopic: 'Visual Addition Patterns',
-    },
-  },
-];
+// Keep empty by default so unbooked students do not see fabricated sessions.
+export const INITIAL_SESSIONS: TeacherSession[] = [];
+
+export function isSessionUpcomingConfirmed(status?: SessionStatus | string): boolean {
+  const normalized = String(status || '').toUpperCase();
+  return normalized === 'UPCOMING' || normalized === 'CONFIRMED';
+}
+
+export function isSessionCompleted(status?: SessionStatus | string): boolean {
+  return String(status || '').toUpperCase() === 'COMPLETED';
+}
+
+export function isSessionCancelled(status?: SessionStatus | string): boolean {
+  return String(status || '').toUpperCase() === 'CANCELLED';
+}
+
+function matchesSessionFilter(
+  sessionStatus: SessionStatus,
+  filter?: SessionStatus
+): boolean {
+  if (!filter) return true;
+  if (filter === 'UPCOMING' || filter === 'CONFIRMED') {
+    return isSessionUpcomingConfirmed(sessionStatus);
+  }
+  return String(sessionStatus || '').toUpperCase() === filter;
+}
 
 class SessionService {
-  private sessions: TeacherSession[] = INITIAL_SESSIONS;
+  private sessions: TeacherSession[] = [];
 
-  async getSessions(filter?: SessionStatus): Promise<TeacherSession[]> {
+  async getSessions(filter?: SessionStatus, studentId?: string): Promise<TeacherSession[]> {
+    const activeStudentId = studentId || authService.getCurrentUser()?.id;
+    const token = authService.getCurrentSession()?.token;
+
+    if (activeStudentId) {
+      const apiRes = await request<TeacherSession[]>(
+        `/sessions?studentId=${encodeURIComponent(activeStudentId)}`,
+        { method: 'GET', token, timeoutMs: 2500 }
+      );
+      if (!apiRes.error && Array.isArray(apiRes.data)) {
+        const list = apiRes.data;
+        if (filter) return list.filter((s) => matchesSessionFilter(s.status, filter));
+        return list;
+      }
+    }
+
     const saved = await getItem<TeacherSession[] | null>(StorageKeys.BOOKED_SESSIONS, null);
-    if (saved) {
-      this.sessions = saved;
-    }
+    this.sessions = Array.isArray(saved) ? saved : [];
+
+    const scoped = activeStudentId
+      ? this.sessions.filter((s) => !s.studentId || s.studentId === activeStudentId)
+      : this.sessions;
+
     if (filter) {
-      return this.sessions.filter((s) => s.status === filter);
+      return scoped.filter((s) => matchesSessionFilter(s.status, filter));
     }
-    return this.sessions;
+    return scoped;
+  }
+
+  async addBookedSession(session: TeacherSession): Promise<TeacherSession> {
+    const saved = await getItem<TeacherSession[]>(StorageKeys.BOOKED_SESSIONS, []);
+    const list = Array.isArray(saved) ? saved : [];
+    const next = [session, ...list.filter((s) => s.id !== session.id)];
+    this.sessions = next;
+    await setItem(StorageKeys.BOOKED_SESSIONS, next);
+    if (isSessionUpcomingConfirmed(session.status)) {
+      await notificationService.notifySessionConfirmed(session);
+    }
+    return session;
   }
 
   async getSessionById(id: string): Promise<TeacherSession | undefined> {
@@ -93,26 +86,73 @@ class SessionService {
   }
 
   async cancelSession(id: string, reason?: string): Promise<boolean> {
-    await new Promise((r) => setTimeout(r, 400));
-    this.sessions = this.sessions.map((s) =>
-      s.id === id ? { ...s, status: 'CANCELLED' as SessionStatus, notes: reason || s.notes } : s
-    );
+    const token = authService.getCurrentSession()?.token;
+    await request(`/sessions/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+      body: { reason },
+      token,
+      timeoutMs: 2500,
+    });
+
+    const saved = await getItem<TeacherSession[]>(StorageKeys.BOOKED_SESSIONS, []);
+    let updatedSession: TeacherSession | undefined;
+    this.sessions = (Array.isArray(saved) ? saved : this.sessions).map((s) => {
+      if (s.id === id) {
+        updatedSession = { ...s, status: 'CANCELLED' as SessionStatus, notes: reason || s.notes };
+        return updatedSession;
+      }
+      return s;
+    });
     await setItem(StorageKeys.BOOKED_SESSIONS, this.sessions);
+    if (updatedSession) {
+      await notificationService.notifySessionUpdated({
+        session: updatedSession,
+        updateType: 'CANCELLED',
+        reason,
+      });
+    }
     return true;
   }
 
   async rescheduleSession(id: string, newDateText: string): Promise<boolean> {
-    await new Promise((r) => setTimeout(r, 400));
-    this.sessions = this.sessions.map((s) =>
-      s.id === id ? { ...s, date: newDateText, status: 'RESCHEDULED' as SessionStatus } : s
-    );
+    const token = authService.getCurrentSession()?.token;
+    await request(`/sessions/${encodeURIComponent(id)}/reschedule`, {
+      method: 'PATCH',
+      body: { date: newDateText },
+      token,
+      timeoutMs: 2500,
+    });
+
+    const saved = await getItem<TeacherSession[]>(StorageKeys.BOOKED_SESSIONS, []);
+    let updatedSession: TeacherSession | undefined;
+    this.sessions = (Array.isArray(saved) ? saved : this.sessions).map((s) => {
+      if (s.id === id) {
+        updatedSession = { ...s, date: newDateText, status: 'RESCHEDULED' as SessionStatus };
+        return updatedSession;
+      }
+      return s;
+    });
     await setItem(StorageKeys.BOOKED_SESSIONS, this.sessions);
+    if (updatedSession) {
+      await notificationService.notifySessionUpdated({
+        session: updatedSession,
+        updateType: 'RESCHEDULED',
+      });
+    }
     return true;
   }
 
   async addSessionFeedback(sessionId: string, feedback: TeacherFeedback): Promise<boolean> {
-    await new Promise((r) => setTimeout(r, 500));
-    this.sessions = this.sessions.map((s) =>
+    const token = authService.getCurrentSession()?.token;
+    await request(`/sessions/${encodeURIComponent(sessionId)}/feedback`, {
+      method: 'POST',
+      body: feedback,
+      token,
+      timeoutMs: 2500,
+    });
+
+    const saved = await getItem<TeacherSession[]>(StorageKeys.BOOKED_SESSIONS, []);
+    this.sessions = (Array.isArray(saved) ? saved : this.sessions).map((s) =>
       s.id === sessionId ? { ...s, status: 'COMPLETED' as SessionStatus, feedback } : s
     );
     await setItem(StorageKeys.BOOKED_SESSIONS, this.sessions);

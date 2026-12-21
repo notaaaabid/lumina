@@ -115,28 +115,28 @@ export default function TeacherProfileScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F7F7',
+    backgroundColor: Colors.background,
   },
   scrollContent: {
     padding: 16,
-    paddingBottom: 40,
+    paddingBottom: 32,
   },
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: Radius.xxl,
     padding: 20,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.border,
     marginBottom: 16,
     ...Shadows.card,
   },
   avatarWrap: {
-    width: 80,
-    height: 80,
+    width: 78,
+    height: 78,
     borderRadius: Radius.full,
-    backgroundColor: '#EAF6FF',
+    backgroundColor: Colors.lavenderLight,
     borderWidth: 2,
-    borderColor: '#CCE7FF',
+    borderColor: Colors.lavender,
     alignItems: 'center',
     justifyContent: 'center',
     alignSelf: 'center',
@@ -144,12 +144,12 @@ const styles = StyleSheet.create({
   },
   nameText: {
     ...Typography.title,
-    color: Colors.textPrimary,
+    color: Colors.ink,
     textAlign: 'center',
   },
   roleTag: {
     ...Typography.small,
-    color: Colors.primaryDark,
+    color: Colors.lavenderDark,
     fontWeight: '800',
     textAlign: 'center',
     marginTop: 2,
@@ -161,7 +161,7 @@ const styles = StyleSheet.create({
   },
   cardTitle: {
     ...Typography.subtitle,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   cardDesc: {
     ...Typography.body,

@@ -5,7 +5,6 @@ import { Colors, Radius, Typography, Shadows, Spacing } from '../../constants/th
 import { Subject } from '../../types';
 import { ProgressBar } from './ProgressBar';
 import { useAccessibility } from '../../context/AccessibilityContext';
-import * as Haptics from 'expo-haptics';
 
 export interface SubjectCardProps {
   subject: Subject;
@@ -32,108 +31,99 @@ export const SubjectCard: React.FC<SubjectCardProps> = ({ subject, onPress, styl
     }
   };
 
-  const handlePressIn = () => {
-    setPressed(true);
-    if (settings.hapticFeedback) {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+  const getPastel = () => {
+    switch (subject.id) {
+      case 'math':
+        return { bg: Colors.skyLight, badge: Colors.sky, text: Colors.skyDark };
+      case 'english':
+        return { bg: Colors.lavenderLight, badge: Colors.lavender, text: Colors.lavenderDark };
+      case 'general':
+        return { bg: Colors.butterLight, badge: Colors.butter, text: Colors.butterDark };
+      case 'lifeskills':
+      default:
+        return { bg: Colors.peachLight, badge: Colors.peach, text: Colors.peachDark };
     }
   };
 
+  const pastel = getPastel();
+
+  const handlePressIn = () => {
+    setPressed(true);
+  };
+
   return (
-    <View style={[styles.outerContainer, style]}>
-      {/* 3D Bevel Shadow */}
-      <View
-        style={[
-          styles.bevel,
-          {
-            backgroundColor: subject.darkColor,
-            borderRadius: Radius.xl,
-          },
-        ]}
-      />
-      <Pressable
-        onPressIn={handlePressIn}
-        onPressOut={() => setPressed(false)}
-        onPress={onPress}
-        accessibilityRole="button"
-        accessibilityLabel={`${subject.name}, Level ${subject.currentLevel}, ${subject.progressPercent}% completed. Tap to continue learning.`}
-        style={[
-          styles.card,
-          {
-            borderColor: subject.color,
-            borderRadius: Radius.xl,
-            transform: [{ translateY: pressed ? Shadows.cardBevel : 0 }],
-          },
-        ]}
-      >
-        <View style={styles.headerRow}>
-          <View style={[styles.iconWrap, { backgroundColor: subject.color }]}>
-            <Ionicons name={getSubjectIcon()} size={24} color="#FFFFFF" />
-          </View>
-          <View style={styles.titleCol}>
-            <Text
-              style={[
-                styles.name,
-                { fontSize: Typography.title.fontSize * settings.textScaleMultiplier },
-              ]}
-            >
-              {subject.name}
-            </Text>
-            <Text style={styles.tagline}>{subject.tagline}</Text>
-          </View>
-          <View style={[styles.levelBadge, { backgroundColor: subject.color + '20' }]}>
-            <Text style={[styles.levelText, { color: subject.darkColor }]}>
-              LVL {subject.currentLevel}
-            </Text>
-          </View>
+    <Pressable
+      onPressIn={handlePressIn}
+      onPressOut={() => setPressed(false)}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${subject.name}, Level ${subject.currentLevel}, ${subject.progressPercent}% completed. Tap to continue learning.`}
+      style={[
+        styles.card,
+        { opacity: pressed ? 0.92 : 1 },
+        style,
+      ]}
+    >
+      <View style={styles.headerRow}>
+        <View style={[styles.iconWrap, { backgroundColor: pastel.bg }]}>
+          <Ionicons name={getSubjectIcon()} size={22} color={Colors.ink} />
         </View>
+        <View style={styles.titleCol}>
+          <Text
+            style={[
+              styles.name,
+              { fontSize: Typography.title.fontSize * settings.textScaleMultiplier },
+            ]}
+          >
+            {subject.name}
+          </Text>
+          <Text style={styles.tagline}>{subject.tagline}</Text>
+        </View>
+        <View style={[styles.levelBadge, { backgroundColor: pastel.bg }]}>
+          <Text style={[styles.levelText, { color: pastel.text }]}>
+            LVL {subject.currentLevel}
+          </Text>
+        </View>
+      </View>
 
-        {/* Progress */}
-        <View style={styles.progressRow}>
-          <View style={{ flex: 1, marginRight: 12 }}>
-            <ProgressBar
-              progressPercent={subject.progressPercent}
-              color={subject.color}
-              height={10}
-            />
-          </View>
-          <Text style={styles.percentText}>{subject.progressPercent}%</Text>
+      {/* Progress */}
+      <View style={styles.progressRow}>
+        <View style={{ flex: 1, marginRight: 12 }}>
+          <ProgressBar
+            progressPercent={subject.progressPercent}
+            color={pastel.badge}
+            height={8}
+          />
         </View>
+        <Text style={styles.percentText}>{subject.progressPercent}%</Text>
+      </View>
 
-        {/* Recommended Next Topic Footer */}
-        <View style={styles.footerRow}>
-          <View style={styles.nextTopicWrap}>
-            <Text style={styles.nextLabel}>NEXT TOPIC:</Text>
-            <Text style={styles.topicName} numberOfLines={1}>
-              {subject.recommendedTopic}
-            </Text>
-          </View>
-          <View style={[styles.arrowCircle, { backgroundColor: subject.color }]}>
-            <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
-          </View>
+      {/* Recommended Next Topic Footer */}
+      <View style={styles.footerRow}>
+        <View style={styles.nextTopicWrap}>
+          <Text style={styles.nextLabel}>NEXT TOPIC:</Text>
+          <Text style={styles.topicName} numberOfLines={1}>
+            {subject.recommendedTopic}
+          </Text>
         </View>
-      </Pressable>
-    </View>
+        <View style={styles.arrowCircle}>
+          <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
+        </View>
+      </View>
+    </Pressable>
   );
 };
 
 const styles = StyleSheet.create({
-  outerContainer: {
-    width: '100%',
-    position: 'relative',
-    marginVertical: 8,
-  },
-  bevel: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    top: Shadows.cardBevel,
-  },
   card: {
+    width: '100%',
+    marginVertical: 8,
     backgroundColor: '#FFFFFF',
-    borderWidth: 2,
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    borderColor: Colors.border,
     padding: Spacing.lg,
+    ...Shadows.card,
   },
   headerRow: {
     flexDirection: 'row',
@@ -141,8 +131,8 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   iconWrap: {
-    width: 48,
-    height: 48,
+    width: 46,
+    height: 46,
     borderRadius: Radius.lg,
     alignItems: 'center',
     justifyContent: 'center',
@@ -153,7 +143,7 @@ const styles = StyleSheet.create({
   },
   name: {
     ...Typography.title,
-    color: Colors.textPrimary,
+    color: Colors.ink,
   },
   tagline: {
     ...Typography.caption,
@@ -161,9 +151,9 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   levelBadge: {
-    paddingHorizontal: 8,
+    paddingHorizontal: 10,
     paddingVertical: 4,
-    borderRadius: Radius.sm,
+    borderRadius: Radius.full,
   },
   levelText: {
     ...Typography.small,
@@ -176,8 +166,8 @@ const styles = StyleSheet.create({
   },
   percentText: {
     ...Typography.caption,
-    fontWeight: '700',
-    color: Colors.textSecondary,
+    fontWeight: '800',
+    color: Colors.ink,
   },
   footerRow: {
     flexDirection: 'row',
@@ -199,13 +189,14 @@ const styles = StyleSheet.create({
   topicName: {
     ...Typography.caption,
     fontWeight: '700',
-    color: Colors.textPrimary,
+    color: Colors.ink,
     marginTop: 1,
   },
   arrowCircle: {
-    width: 30,
-    height: 30,
+    width: 32,
+    height: 32,
     borderRadius: Radius.full,
+    backgroundColor: Colors.ink,
     alignItems: 'center',
     justifyContent: 'center',
   },

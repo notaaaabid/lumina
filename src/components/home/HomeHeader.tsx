@@ -2,10 +2,11 @@ import React from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { Colors, Radius, Typography, Shadows } from '../../constants/theme';
+import { Colors, Radius, Shadows } from '../../constants/theme';
 import { useAccessibility } from '../../context/AccessibilityContext';
 import { useNotifications } from '../../context/NotificationContext';
-import { useOffline } from '../../context/OfflineContext';
+import { useIsOnline } from '../../hooks/useIsOnline';
+import { SyncStatusChip } from '../common/SyncStatusChip';
 
 export interface HomeHeaderProps {
   studentName?: string;
@@ -20,7 +21,7 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
 }) => {
   const { settings } = useAccessibility();
   const { unreadCount } = useNotifications();
-  const { status: offlineStatus } = useOffline();
+  const isOnline = useIsOnline();
 
   const firstName = studentName?.trim() ? studentName.trim().split(' ')[0] : 'Learner';
 
@@ -33,20 +34,6 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
 
   return (
     <View style={[styles.wrapper, { backgroundColor: bgColor }]}>
-      {offlineStatus.isOffline ? (
-        <View style={styles.offlineRibbon}>
-          <Ionicons name="cloud-offline" size={14} color="#FFFFFF" style={{ marginRight: 6 }} />
-          <Text style={styles.offlineText}>
-            You're learning offline • Progress is saved safely
-          </Text>
-        </View>
-      ) : offlineStatus.isSyncing ? (
-        <View style={[styles.offlineRibbon, { backgroundColor: Colors.lavenderDark }]}>
-          <Ionicons name="sync" size={14} color="#FFFFFF" style={{ marginRight: 6 }} />
-          <Text style={styles.offlineText}>Syncing your progress with Lumina...</Text>
-        </View>
-      ) : null}
-
       <View style={styles.row}>
         {/* Left: Avatar + Hey, Name + Role/Level */}
         <Pressable
@@ -105,6 +92,12 @@ export const HomeHeader: React.FC<HomeHeaderProps> = ({
           </Pressable>
         </View>
       </View>
+
+      {!isOnline ? (
+        <View style={styles.syncChipRow}>
+          <SyncStatusChip compact />
+        </View>
+      ) : null}
     </View>
   );
 };
@@ -113,18 +106,9 @@ const styles = StyleSheet.create({
   wrapper: {
     backgroundColor: Colors.background,
   },
-  offlineRibbon: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: Colors.inkSoft,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-  },
-  offlineText: {
-    ...Typography.small,
-    color: '#FFFFFF',
-    fontWeight: '700',
+  syncChipRow: {
+    paddingHorizontal: 16,
+    paddingBottom: 6,
   },
   row: {
     flexDirection: 'row',

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -10,91 +10,184 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, Radius, Typography, Shadows, Spacing } from '../../../constants/theme';
+import { Colors, Radius, Typography, Shadows } from '../../../constants/theme';
 import { Header } from '../../../components/navigation/Header';
+import { Input } from '../../../components/common/Input';
 import { PrimaryButton } from '../../../components/common/PrimaryButton';
 import { SecondaryButton } from '../../../components/common/SecondaryButton';
 import { EmptyState } from '../../../components/common/EmptyState';
+import { OfflineNoticeBar } from '../../../components/common/OfflineNoticeBar';
 import { useAccessibility } from '../../../context/AccessibilityContext';
 import { useToast } from '../../../context/ToastContext';
+import { useIsOnline } from '../../../hooks/useIsOnline';
 import {
   teacherService,
   TeacherListItem,
+  BookingDateOption,
+  BookingSlotOption,
   isTeacherActive,
 } from '../../../services/teachers/teacherService';
-import { SubjectId } from '../../../types';
-
-const DATES_AVAILABLE = [
-  { id: 'd1', label: 'Today', subText: 'Jan 27' },
-  { id: 'd2', label: 'Tomorrow', subText: 'Jan 28' },
-  { id: 'd3', label: 'Thursday', subText: 'Jan 30' },
-];
-
-const TIME_SLOTS = [
-  { id: 't1', time: '10:00 AM - 10:45 AM', available: true },
-  { id: 't2', time: '02:00 PM - 02:45 PM', available: false },
-  { id: 't3', time: '04:00 PM - 04:45 PM', available: true },
-];
+import { sessionService } from '../../../services/sessions/sessionService';
+import { SubjectId, TeacherSession } from '../../../types';
 
 export default function TeacherProfileDetailScreen() {
   const { id, book } = useLocalSearchParams<{ id: string; book?: string }>();
   const teacherId = id || '';
+  const isOnline = useIsOnline();
 
   const [teacher, setTeacher] = useState<TeacherListItem | null>(null);
   const [loading, setLoading] = useState(true);
+  const [profileError, setProfileError] = useState<string | null>(null);
   const [isBookingOpen, setIsBookingOpen] = useState(book === '1');
+  const [slotsLoading, setSlotsLoading] = useState(false);
+  const [slotsError, setSlotsError] = useState<string | null>(null);
+  const [datesAvailable, setDatesAvailable] = useState<BookingDateOption[]>([]);
+  const [slotsByDay, setSlotsByDay] = useState<Record<string, BookingSlotOption[]>>({});
   const [selectedSubject, setSelectedSubject] = useState<SubjectId>('math');
-  const [selectedDate, setSelectedDate] = useState('d1');
-  const [selectedTimeSlot, setSelectedTimeSlot] = useState('t1');
+  const [selectedDate, setSelectedDate] = useState('');
+  const [selectedTimeSlot, setSelectedTimeSlot] = useState('');
+  const [bookingNotes, setBookingNotes] = useState('');
+  const [bookingNotice, setBookingNotice] = useState<string | null>(null);
+  const [confirmedSession, setConfirmedSession] = useState<TeacherSession | null>(null);
   const [bookingSuccess, setBookingSuccess] = useState(false);
   const [bookingLoading, setBookingLoading] = useState(false);
 
   const { settings } = useAccessibility();
-  const { showSuccess, showError } = useToast();
+  const { showSuccess } = useToast();
 
-  useEffect(() => {
+  const applyAvailabilityData = useCallback(
+    (avail: {
+      dates: BookingDateOption[];
+      slotsByDay: Record<string, BookingSlotOption[]>;
+      error?: string;
+    }) => {
+      setDatesAvailable(avail.dates);
+      setSlotsByDay(avail.slotsByDay);
+      setSlotsError(avail.error || null);
+
+      const firstDay = avail.dates[0]?.id || '';
+      setSelectedDate((prevDay) => {
+        const chosenDay =
+          prevDay && avail.slotsByDay[prevDay]?.length ? prevDay : firstDay;
+        const daySlots = chosenDay ? avail.slotsByDay[chosenDay] || [] : [];
+        setSelectedTimeSlot((prevSlot) => {
+          const exists = daySlots.some((s) => s.id === prevSlot);
+          return exists ? prevSlot : daySlots[0]?.id || '';
+        });
+        return chosenDay;
+      });
+    },
+    []
+  );
+
+  const loadAvailability = useCallback(async () => {
+    if (!teacherId) return;
+    setSlotsLoading(true);
+    setSlotsError(null);
+    const avail = await teacherService.getTeacherSlots(teacherId);
+    applyAvailabilityData(avail);
+    setSlotsLoading(false);
+  }, [teacherId, applyAvailabilityData]);
+
+  const loadTeacherAndSlots = useCallback(async () => {
     if (!teacherId) {
       setLoading(false);
       return;
     }
-    let active = true;
     setLoading(true);
-    teacherService
-      .getTeacherById(teacherId)
-      .then((t) => {
-        if (!active) return;
-        setTeacher(t || null);
-        if (t?.subjects?.length) {
-          setSelectedSubject(t.subjects[0]);
-        }
-        if (book === '1' && t && isTeacherActive(t)) {
-          setIsBookingOpen(true);
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    setProfileError(null);
+    try {
+      const [t, avail] = await Promise.all([
+        teacherService.getTeacherById(teacherId),
+        teacherService.getTeacherSlots(teacherId),
+      ]);
+      setTeacher(t || null);
+      applyAvailabilityData(avail);
+      if (t?.subjects?.length) {
+        setSelectedSubject((prev) =>
+          t.subjects.includes(prev) ? prev : t.subjects[0]
+        );
+      }
+      if (book === '1' && t && isTeacherActive(t)) {
+        setIsBookingOpen(true);
+      }
+    } catch (e: any) {
+      setProfileError(e?.message || 'Could not load teacher details.');
+      setTeacher(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [teacherId, book, applyAvailabilityData]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadTeacherAndSlots();
+    });
     return () => {
       active = false;
     };
-  }, [teacherId, book]);
+  }, [loadTeacherAndSlots, isOnline]);
+
+  useEffect(() => {
+    if (isOnline && bookingNotice === 'Booking needs an internet connection. Connect to book your session.') {
+      let active = true;
+      Promise.resolve().then(() => {
+        if (active) setBookingNotice(null);
+      });
+      return () => {
+        active = false;
+      };
+    }
+  }, [isOnline, bookingNotice]);
+
+  const timeSlots = selectedDate ? slotsByDay[selectedDate] || [] : [];
 
   const handleConfirmBooking = async () => {
     if (!teacher) return;
-    setBookingLoading(true);
-    const res = await teacherService.bookSession({
-      teacherId: teacher.id,
-      subjectId: selectedSubject,
-      dateText: DATES_AVAILABLE.find((d) => d.id === selectedDate)?.label || 'Today',
-      timeSlotText: TIME_SLOTS.find((t) => t.id === selectedTimeSlot)?.time || '10:00 AM',
-    });
-    setBookingLoading(false);
-    if (!res.success) {
-      showError('Booking unavailable', res.error || 'Could not complete booking right now.');
+    if (!isOnline) {
+      setBookingNotice('Booking needs an internet connection. Connect to book your session.');
       return;
     }
+    const chosenSlot = timeSlots.find((t) => t.id === selectedTimeSlot);
+    if (!chosenSlot) {
+      setBookingNotice('Please select an open date and time slot first.');
+      return;
+    }
+
+    setBookingNotice(null);
+    setBookingLoading(true);
+    const res = await sessionService.bookSession({
+      teacherId: teacher.id,
+      subjectId: selectedSubject,
+      day: chosenSlot.day,
+      startTime: chosenSlot.startTime,
+      endTime: chosenSlot.endTime,
+      notes: bookingNotes.trim() || undefined,
+    });
+    setBookingLoading(false);
+
+    if (res.slotConflict) {
+      setBookingNotice('That time was just taken. Please choose another slot.');
+      await loadAvailability();
+      return;
+    }
+
+    if (res.notFound) {
+      setBookingNotice("This teacher isn't available right now");
+      return;
+    }
+
+    if (!res.success || !res.session) {
+      setBookingNotice(
+        res.error || 'Booking needs an internet connection. Connect to book your session.'
+      );
+      return;
+    }
+
+    setConfirmedSession(res.session);
     setBookingSuccess(true);
-    showSuccess("You're all set! 🎉", 'Your video consultation was confirmed.');
+    showSuccess("You're all set! 🎉", 'Your consultation was confirmed.');
   };
 
   if (loading) {
@@ -108,6 +201,28 @@ export default function TeacherProfileDetailScreen() {
     );
   }
 
+  if (profileError) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <Header title="Teacher Profile" showBack />
+        <View style={{ padding: 24 }}>
+          {!isOnline ? (
+            <OfflineNoticeBar
+              message="Viewing teacher profiles needs an internet connection. Connect to continue."
+              style={{ marginBottom: 14 }}
+            />
+          ) : null}
+          <EmptyState
+            title={isOnline ? 'Could not load profile' : 'Offline'}
+            message={profileError}
+            actionTitle={isOnline ? 'Try Again' : undefined}
+            onAction={isOnline ? () => void loadTeacherAndSlots() : undefined}
+          />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   if (!teacher || !isTeacherActive(teacher)) {
     return (
       <SafeAreaView style={styles.container} edges={['top']}>
@@ -115,7 +230,7 @@ export default function TeacherProfileDetailScreen() {
         <View style={{ padding: 24 }}>
           <EmptyState
             title="Teacher unavailable"
-            message="This teacher profile is currently inactive or unavailable."
+            message="This teacher isn't available right now"
             actionTitle="Browse Active Teachers"
             onAction={() => router.replace('/(student)/teachers')}
           />
@@ -138,7 +253,7 @@ export default function TeacherProfileDetailScreen() {
               { fontSize: Typography.display.fontSize * settings.textScaleMultiplier },
             ]}
           >
-            You're all set! 🎉
+            You&apos;re all set! 🎉
           </Text>
           <Text style={styles.successDesc}>
             Your session with {teacher.name} has been booked. You will receive a calm reminder 15 minutes before the start time.
@@ -146,13 +261,19 @@ export default function TeacherProfileDetailScreen() {
 
           <View style={styles.bookingSummaryBox}>
             <Text style={styles.summaryLabel}>SUBJECT:</Text>
-            <Text style={styles.summaryVal}>{selectedSubject.toUpperCase()}</Text>
+            <Text style={styles.summaryVal}>
+              {(confirmedSession?.subjectId || selectedSubject).toUpperCase()}
+            </Text>
             <Text style={styles.summaryLabel}>SPECIALIST:</Text>
-            <Text style={styles.summaryVal}>{teacher.name}</Text>
+            <Text style={styles.summaryVal}>
+              {confirmedSession?.teacherName || teacher.name}
+            </Text>
             <Text style={styles.summaryLabel}>TIME:</Text>
             <Text style={styles.summaryVal}>
-              {DATES_AVAILABLE.find((d) => d.id === selectedDate)?.label} at{' '}
-              {TIME_SLOTS.find((t) => t.id === selectedTimeSlot)?.time}
+              {confirmedSession?.date ||
+                `${datesAvailable.find((d) => d.id === selectedDate)?.label || 'Today'} at ${
+                  timeSlots.find((t) => t.id === selectedTimeSlot)?.time || '10:00 AM'
+                }`}
             </Text>
           </View>
 
@@ -277,19 +398,28 @@ export default function TeacherProfileDetailScreen() {
             <SecondaryButton
               title="Message Teacher"
               onPress={() => router.push(`/(student)/messaging/${teacher.id}` as any)}
+              disabled={!isOnline}
               size="medium"
               style={{ marginTop: 10 }}
             />
+            {!isOnline ? (
+              <OfflineNoticeBar
+                message="Booking and messaging need an internet connection. Connect to continue."
+                style={{ marginTop: 12 }}
+              />
+            ) : null}
           </View>
         ) : (
           <View style={styles.bookingCard}>
             <Text style={styles.bookingTitle}>Schedule Consultation 📅</Text>
-            <Text style={styles.bookingSub}>Select your preferred day and calm time slot.</Text>
+            <Text style={styles.bookingSub}>
+              Select your preferred subject, day, and 24-hour IST slot.
+            </Text>
 
             {/* Step 1: Subject */}
             <Text style={styles.stepLabel}>1. SELECT SUBJECT</Text>
             <View style={styles.gridRow}>
-              {teacher.subjects.map((sub) => (
+              {(teacher.subjects.length > 0 ? teacher.subjects : (['math'] as SubjectId[])).map((sub) => (
                 <Pressable
                   key={sub}
                   onPress={() => setSelectedSubject(sub)}
@@ -312,66 +442,116 @@ export default function TeacherProfileDetailScreen() {
 
             {/* Step 2: Date */}
             <Text style={styles.stepLabel}>2. SELECT DATE</Text>
-            <View style={styles.gridRow}>
-              {DATES_AVAILABLE.map((d) => (
-                <Pressable
-                  key={d.id}
-                  onPress={() => setSelectedDate(d.id)}
-                  style={[
-                    styles.selectBox,
-                    selectedDate === d.id && styles.selectBoxActive,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.selectBoxText,
-                      selectedDate === d.id && styles.selectBoxTextActive,
-                    ]}
-                  >
-                    {d.label}
-                  </Text>
-                  <Text style={styles.selectBoxSub}>{d.subText}</Text>
-                </Pressable>
-              ))}
-            </View>
-
-            {/* Step 3: Time Slot */}
-            <Text style={styles.stepLabel}>3. SELECT TIME SLOT</Text>
-            <View style={{ gap: 8 }}>
-              {TIME_SLOTS.map((slot) => {
-                const isSelected = selectedTimeSlot === slot.id;
-                return (
+            {slotsLoading ? (
+              <Text style={styles.availText}>Loading available days...</Text>
+            ) : slotsError ? (
+              <OfflineNoticeBar message={slotsError} style={{ marginBottom: 10 }} />
+            ) : datesAvailable.length === 0 ? (
+              <Text style={styles.availText}>
+                No open booking slots are available in the next 7 days.
+              </Text>
+            ) : (
+              <View style={styles.gridRow}>
+                {datesAvailable.map((d) => (
                   <Pressable
-                    key={slot.id}
-                    onPress={slot.available ? () => setSelectedTimeSlot(slot.id) : undefined}
+                    key={d.id}
+                    onPress={() => {
+                      setSelectedDate(d.id);
+                      const firstSlot = (slotsByDay[d.id] || [])[0];
+                      setSelectedTimeSlot(firstSlot?.id || '');
+                      if (bookingNotice === 'That time was just taken. Please choose another slot.') {
+                        setBookingNotice(null);
+                      }
+                    }}
                     style={[
-                      styles.timeSlotRow,
-                      isSelected && styles.timeSlotRowActive,
-                      !slot.available && styles.timeSlotUnavailable,
+                      styles.selectBox,
+                      selectedDate === d.id && styles.selectBoxActive,
                     ]}
                   >
                     <Text
                       style={[
-                        styles.timeSlotText,
-                        isSelected && { color: Colors.primaryDark, fontWeight: '800' },
-                        !slot.available && { color: Colors.textMuted },
+                        styles.selectBoxText,
+                        selectedDate === d.id && styles.selectBoxTextActive,
                       ]}
                     >
-                      {slot.time}
+                      {d.label}
                     </Text>
-                    <Text style={styles.slotStatus}>
-                      {slot.available ? 'Available' : 'Booked'}
-                    </Text>
+                    <Text style={styles.selectBoxSub}>{d.subText}</Text>
                   </Pressable>
-                );
-              })}
-            </View>
+                ))}
+              </View>
+            )}
+
+            {/* Step 3: Time Slot */}
+            <Text style={styles.stepLabel}>3. SELECT TIME SLOT (IST)</Text>
+            {datesAvailable.length > 0 && timeSlots.length === 0 ? (
+              <Text style={styles.availText}>No open times for this day.</Text>
+            ) : (
+              <View style={{ gap: 8 }}>
+                {timeSlots.map((slot) => {
+                  const isSelected = selectedTimeSlot === slot.id;
+                  return (
+                    <Pressable
+                      key={slot.id}
+                      onPress={
+                        slot.available
+                          ? () => {
+                              setSelectedTimeSlot(slot.id);
+                              if (
+                                bookingNotice === 'That time was just taken. Please choose another slot.'
+                              ) {
+                                setBookingNotice(null);
+                              }
+                            }
+                          : undefined
+                      }
+                      style={[
+                        styles.timeSlotRow,
+                        isSelected && styles.timeSlotRowActive,
+                        !slot.available && styles.timeSlotUnavailable,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.timeSlotText,
+                          isSelected && { color: Colors.primaryDark, fontWeight: '800' },
+                          !slot.available && { color: Colors.textMuted },
+                        ]}
+                      >
+                        {slot.time}
+                      </Text>
+                      <Text style={styles.slotStatus}>
+                        {slot.available ? 'Available' : 'Booked'}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+
+            <Input
+              label="Optional Note for Educator"
+              placeholder="Any learning preferences or topic requests..."
+              value={bookingNotes}
+              onChangeText={setBookingNotes}
+              containerStyle={{ marginTop: 14, marginBottom: 4 }}
+            />
+
+            {!isOnline ? (
+              <OfflineNoticeBar
+                message="Booking needs an internet connection. Connect to book your session."
+                style={{ marginTop: 14 }}
+              />
+            ) : bookingNotice ? (
+              <OfflineNoticeBar message={bookingNotice} style={{ marginTop: 14 }} />
+            ) : null}
 
             <View style={{ marginTop: 16 }}>
               <PrimaryButton
                 title="CONFIRM BOOKING"
                 onPress={handleConfirmBooking}
                 loading={bookingLoading}
+                disabled={!isOnline || bookingLoading || !selectedTimeSlot}
                 size="large"
               />
               <SecondaryButton

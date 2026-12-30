@@ -1,62 +1,208 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView } from 'react-native';
+import React, { useState, useCallback } from 'react';
+import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import { router, useFocusEffect } from 'expo-router';
 import { Colors, Radius, Typography, Shadows } from '../../constants/theme';
 import { Header } from '../../components/navigation/Header';
 import { PrimaryButton } from '../../components/common/PrimaryButton';
+import { SecondaryButton } from '../../components/common/SecondaryButton';
+import { EmptyState } from '../../components/common/EmptyState';
+import { OfflineNoticeBar } from '../../components/common/OfflineNoticeBar';
+import { useIsOnline } from '../../hooks/useIsOnline';
+import { sessionService } from '../../services/sessions/sessionService';
+import { TeacherSession } from '../../types';
+import { formatDisplayDayTime } from '../../utils/dateTime';
 
 export default function TeacherFeedbackScreen() {
+  const isOnline = useIsOnline();
+  const [pastSessions, setPastSessions] = useState<TeacherSession[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const loadPastSessions = useCallback(async () => {
+    if (!isOnline) {
+      setLoading(false);
+      return;
+    }
+    setErrorMsg(null);
+    try {
+      const res = await sessionService.fetchSessions('past');
+      if (res.error && !res.fromCache) {
+        setErrorMsg(res.error);
+        setPastSessions([]);
+      } else {
+        setPastSessions(res.items.filter((s) => s.status !== 'CANCELLED'));
+      }
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not load session feedback.');
+      setPastSessions([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [isOnline]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadPastSessions();
+    }, [loadPastSessions])
+  );
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await loadPastSessions();
+    setRefreshing(false);
+  };
+
+  const pendingFeedbackSessions = pastSessions.filter((s) => !s.feedback);
+  const evaluatedSessions = pastSessions.filter((s) => Boolean(s.feedback));
+
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <Header
         title="Session Feedback"
-        subtitle="Educational guidance & private clinical notes"
+        subtitle="Post-session reflections & encouragement"
       />
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        <View style={styles.topCard}>
-          <Text style={styles.topTitle}>Student Consultations</Text>
-          <Text style={styles.topDesc}>
-            Provide structured evaluation following video sessions. Keep student-visible encouragement separate from private notes.
-          </Text>
-
-          <PrimaryButton
-            title="WRITE NEW FEEDBACK"
-            onPress={() => router.push('/(teacher)/feedback/create')}
-            size="large"
-            style={{ marginTop: 12 }}
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />
+        }
+      >
+        {!isOnline ? (
+          <OfflineNoticeBar
+            message="Viewing and writing session feedback requires an internet connection."
+            style={{ marginBottom: 14 }}
           />
-        </View>
+        ) : null}
 
-        <Text style={styles.sectionTitle}>Recent Evaluated Sessions</Text>
+        {loading ? (
+          <EmptyState
+            title="Loading past sessions..."
+            message="Checking your completed sessions and feedback history."
+          />
+        ) : errorMsg ? (
+          <EmptyState
+            title="Could not load feedback"
+            message={errorMsg}
+            actionTitle="Try Again"
+            onAction={() => {
+              setLoading(true);
+              void loadPastSessions();
+            }}
+          />
+        ) : (
+          <>
+            <Text style={styles.sectionTitle}>
+              Needs Feedback ({pendingFeedbackSessions.length})
+            </Text>
 
-        {/* Feedback Record 1 */}
-        <View style={styles.recordCard}>
-          <View style={styles.recordHeader}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.studentName}>Alex Rivera</Text>
-              <Text style={styles.topicText}>Visual Addition with Color Blocks</Text>
-            </View>
-            <View style={styles.levelPill}>
-              <Text style={styles.levelText}>EXCELLENT</Text>
-            </View>
-          </View>
+            {pendingFeedbackSessions.length === 0 ? (
+              <View style={styles.emptyMiniCard}>
+                <Text style={styles.emptyMiniText}>
+                  All completed sessions have feedback recorded.
+                </Text>
+              </View>
+            ) : (
+              pendingFeedbackSessions.map((sess) => (
+                <View key={sess.id} style={styles.recordCard}>
+                  <View style={styles.recordHeader}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.studentName}>{sess.studentName}</Text>
+                      <Text style={styles.topicText}>
+                        {sess.topic} • {sess.date}
+                      </Text>
+                    </View>
+                  </View>
+                  <PrimaryButton
+                    title="WRITE FEEDBACK"
+                    onPress={() =>
+                      router.push({
+                        pathname: '/(teacher)/feedback/create',
+                        params: { sessionId: sess.id },
+                      } as any)
+                    }
+                    disabled={!isOnline}
+                    size="small"
+                  />
+                </View>
+              ))
+            )}
 
-          <Text style={styles.notesLabel}>STUDENT-VISIBLE NOTES:</Text>
-          <Text style={styles.notesText}>
-            "Alex did a fantastic job recognizing patterns with colorful blocks! Wonderful focus and great self-regulation during our 45-minute lesson."
-          </Text>
+            <Text style={[styles.sectionTitle, { marginTop: 12 }]}>
+              Submitted Feedback ({evaluatedSessions.length})
+            </Text>
 
-          <View style={styles.privateBox}>
-            <Ionicons name="lock-closed" size={13} color={Colors.lavenderDark} style={{ marginRight: 6 }} />
-            <Text style={styles.privateLabel}>PRIVATE TEACHER NOTE:</Text>
-          </View>
-          <Text style={styles.privateText}>
-            "Alex responded exceptionally well to the 3-step visual timer. Continue using high-contrast block cards for multi-step addition."
-          </Text>
-        </View>
+            {evaluatedSessions.length === 0 ? (
+              <EmptyState
+                title="No submitted feedback yet"
+                message="After a consultation ends, write calm feedback to help your student know their strengths and next steps."
+              />
+            ) : (
+              evaluatedSessions.map((sess) => {
+                const fb = sess.feedback!;
+                return (
+                  <View key={sess.id} style={styles.recordCard}>
+                    <View style={styles.recordHeader}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.studentName}>{sess.studentName}</Text>
+                        <Text style={styles.topicText}>
+                          {sess.topic} • {sess.date}
+                        </Text>
+                      </View>
+                      <View style={styles.levelPill}>
+                        <Text style={styles.levelText}>{fb.engagementScore}/5</Text>
+                      </View>
+                    </View>
+
+                    <Text style={styles.notesLabel}>SUMMARY</Text>
+                    <Text style={styles.notesText}>{fb.summary}</Text>
+
+                    {fb.strengths ? (
+                      <>
+                        <Text style={styles.notesLabel}>STRENGTHS</Text>
+                        <Text style={styles.notesText}>{fb.strengths}</Text>
+                      </>
+                    ) : null}
+
+                    {fb.nextSteps ? (
+                      <>
+                        <Text style={styles.notesLabel}>NEXT STEPS</Text>
+                        <Text style={styles.notesText}>{fb.nextSteps}</Text>
+                      </>
+                    ) : null}
+
+                    {fb.recommendedTopic ? (
+                      <>
+                        <Text style={styles.notesLabel}>RECOMMENDED TOPIC</Text>
+                        <Text style={styles.notesText}>{fb.recommendedTopic}</Text>
+                      </>
+                    ) : null}
+
+                    <Text style={styles.timestampText}>
+                      Shared {formatDisplayDayTime({ day: fb.day, time: fb.createdAt })} IST
+                    </Text>
+
+                    <SecondaryButton
+                      title="Edit Feedback"
+                      onPress={() =>
+                        router.push({
+                          pathname: '/(teacher)/feedback/create',
+                          params: { sessionId: sess.id },
+                        } as any)
+                      }
+                      disabled={!isOnline}
+                      size="small"
+                      style={{ marginTop: 10 }}
+                    />
+                  </View>
+                );
+              })
+            )}
+          </>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -71,29 +217,22 @@ const styles = StyleSheet.create({
     padding: 16,
     paddingBottom: 32,
   },
-  topCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xxl,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    marginBottom: 20,
-    ...Shadows.card,
-  },
-  topTitle: {
-    ...Typography.title,
-    color: Colors.ink,
-  },
-  topDesc: {
-    ...Typography.body,
-    color: Colors.textSecondary,
-    marginTop: 4,
-    lineHeight: 22,
-  },
   sectionTitle: {
     ...Typography.title,
     color: Colors.ink,
     marginBottom: 12,
+  },
+  emptyMiniCard: {
+    backgroundColor: Colors.surfaceMuted,
+    borderRadius: Radius.xl,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginBottom: 14,
+  },
+  emptyMiniText: {
+    ...Typography.caption,
+    color: Colors.textSecondary,
   },
   recordCard: {
     backgroundColor: '#FFFFFF',
@@ -117,7 +256,7 @@ const styles = StyleSheet.create({
   topicText: {
     ...Typography.caption,
     color: Colors.textSecondary,
-    marginTop: 1,
+    marginTop: 2,
   },
   levelPill: {
     backgroundColor: Colors.mintLight,
@@ -129,35 +268,23 @@ const styles = StyleSheet.create({
     ...Typography.small,
     fontWeight: '800',
     color: Colors.mintDark,
-    fontSize: 10,
+    fontSize: 12,
   },
   notesLabel: {
     ...Typography.small,
     color: Colors.textMuted,
-    fontSize: 9,
-    marginBottom: 4,
+    fontSize: 10,
+    fontWeight: '800',
+    marginBottom: 3,
   },
   notesText: {
     ...Typography.body,
     color: Colors.ink,
     lineHeight: 20,
-    marginBottom: 12,
+    marginBottom: 10,
   },
-  privateBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  privateLabel: {
+  timestampText: {
     ...Typography.small,
-    color: Colors.lavenderDark,
-    fontSize: 9,
-    fontWeight: '800',
-  },
-  privateText: {
-    ...Typography.caption,
     color: Colors.textSecondary,
-    lineHeight: 18,
-    fontStyle: 'italic',
   },
 });

@@ -1,25 +1,86 @@
 // ============================================================================
 // LUMINA ASSIGNMENT SERVICE
-// Assignment distribution, submission, Admin verification, and centralized 30 XP
+// Teacher creation is online-only; student listing & submission support
+// offline submission via the sync outbox (`assignment_submit`).
 // ============================================================================
 
-import { StudentAssignment } from '../../types';
+import { AssignmentStatus, StudentAssignment } from '../../types';
 import { getItem, setItem, StorageKeys } from '../../lib/storage';
-import { request } from '../../lib/apiClient';
+import { isDeviceOnline, request } from '../../lib/apiClient';
 import { authService } from '../auth/authService';
 import { xpService, XP_REWARD_RULES } from '../rewards/xpService';
 import { achievementService } from '../achievements/achievementService';
-import { notificationService } from '../notifications/notificationService';
+import {
+  fromBackendLearningLevel,
+  fromBackendSubject,
+} from '../../utils/learningMappings';
+import {
+  DEFAULT_APP_TIMEZONE,
+  formatCalendarDayLabel,
+  formatIsoWithOffset,
+  getLocalDateKey,
+  getLocalTimeKey,
+} from '../../utils/dateTime';
+import { syncEngine } from '../sync/syncEngine';
+import { syncQueue } from '../sync/syncQueue';
 
 export const INITIAL_ASSIGNMENTS: StudentAssignment[] = [];
 
 export function isAssignmentVerifiedCompleted(assignment: StudentAssignment): boolean {
-  return assignment.status === 'COMPLETED' && assignment.adminVerified === true;
+  return (
+    assignment.status === 'VERIFIED' ||
+    (assignment.status === 'COMPLETED' && assignment.adminVerified === true)
+  );
+}
+
+function getCacheKey(): string {
+  const uid = authService.getCurrentUser()?.id;
+  return uid ? `${StorageKeys.ASSIGNMENTS}:${uid}` : StorageKeys.ASSIGNMENTS;
+}
+
+function formatDueDateLabel(dueDay?: string | null): string {
+  if (!dueDay) return 'No due date';
+  return formatCalendarDayLabel(dueDay, DEFAULT_APP_TIMEZONE) || dueDay;
+}
+
+function mapAssignmentDto(raw: Record<string, any>): StudentAssignment {
+  const dueDay = typeof raw.dueDay === 'string' ? raw.dueDay : null;
+  const instructions = String(raw.instructions || raw.description || '');
+  const status = String(raw.status || 'ASSIGNED').toUpperCase() as AssignmentStatus;
+
+  return {
+    id: String(raw.id || ''),
+    teacherId: String(raw.teacherId || ''),
+    teacherName: String(raw.teacherName || 'Lumina Educator'),
+    studentId: String(raw.studentId || ''),
+    studentName: String(raw.studentName || 'Student'),
+    subjectId: fromBackendSubject(String(raw.subject || 'MATH')),
+    level: raw.level ? fromBackendLearningLevel(String(raw.level)) : undefined,
+    title: String(raw.title || 'Assignment'),
+    instructions,
+    description: instructions,
+    lessonId: String(raw.lessonId || ''),
+    dueDay,
+    dueDate: formatDueDateLabel(dueDay),
+    isOverdue: Boolean(raw.isOverdue),
+    status,
+    submissionText: raw.submissionText ?? null,
+    submissionUrl: raw.submissionUrl ?? null,
+    createdDay: raw.createdDay ?? null,
+    createdTime: raw.createdTime ?? null,
+    submittedDay: raw.submittedDay ?? null,
+    submittedAt: raw.submittedAt ?? null,
+    reviewedDay: raw.reviewedDay ?? null,
+    reviewedAt: raw.reviewedAt ?? null,
+    adminVerified: status === 'VERIFIED',
+    xpReward: XP_REWARD_RULES.ASSIGNMENT_VERIFIED,
+    feedback: raw.feedback ?? null,
+    rejectionReason: raw.rejectionReason ?? null,
+    teacherFeedbackNotes: raw.feedback ?? null,
+  };
 }
 
 class AssignmentService {
-  private assignments: StudentAssignment[] = [];
-
   private async reconcileVerifiedRewards(
     assignments: StudentAssignment[],
     studentId?: string
@@ -32,6 +93,7 @@ class AssignmentService {
           userId: studentId,
           type: 'ASSIGNMENT_VERIFIED',
           referenceKey: `assignment_verified:${a.id}`,
+          sourceId: a.id,
           amountOverride: XP_REWARD_RULES.ASSIGNMENT_VERIFIED,
           description: `Verified assignment: ${a.title}`,
           countsForStreak: false,
@@ -58,183 +120,268 @@ class AssignmentService {
     }
   }
 
-  async getAssignments(studentId?: string): Promise<StudentAssignment[]> {
-    const token = authService.getCurrentSession()?.token;
-
-    if (studentId) {
-      const apiRes = await request<StudentAssignment[]>(
-        `/assignments?studentId=${encodeURIComponent(studentId)}`,
-        { method: 'GET', token, timeoutMs: 2500 }
-      );
-      if (!apiRes.error && Array.isArray(apiRes.data)) {
-        const scoped = apiRes.data.filter((a) => a.studentId === studentId);
-        await this.reconcileVerifiedRewards(scoped, studentId);
-        return scoped;
-      }
-    }
-
-    const saved = await getItem<StudentAssignment[]>(StorageKeys.ASSIGNMENTS, []);
-    this.assignments = Array.isArray(saved) ? saved : [];
-
-    if (studentId) {
-      const scoped = this.assignments.filter((a) => a.studentId === studentId);
-      await this.reconcileVerifiedRewards(scoped, studentId);
-      return scoped;
-    }
-    return this.assignments;
-  }
-
-  async getAssignmentById(id: string, studentId?: string): Promise<StudentAssignment | undefined> {
-    const all = await this.getAssignments(studentId);
-    return all.find((a) => a.id === id);
-  }
-
-  async createAssignment(
-    assignment: Omit<StudentAssignment, 'id' | 'status' | 'xpReward'> & { xpReward?: number }
-  ): Promise<StudentAssignment> {
-    const token = authService.getCurrentSession()?.token;
-    const payload = {
-      ...assignment,
-      xpReward: XP_REWARD_RULES.ASSIGNMENT_VERIFIED,
-    };
-
-    const apiRes = await request<StudentAssignment>('/assignments', {
-      method: 'POST',
-      body: payload,
-      token,
-      timeoutMs: 2500,
-    });
-
-    const newAssignment: StudentAssignment =
-      !apiRes.error && apiRes.data
-        ? apiRes.data
-        : {
-            ...payload,
-            id: 'asg_' + Date.now(),
-            status: 'ASSIGNED',
-            adminVerified: false,
-          };
-
-    const existing = await getItem<StudentAssignment[]>(StorageKeys.ASSIGNMENTS, []);
-    this.assignments = [newAssignment, ...(Array.isArray(existing) ? existing : [])];
-    await setItem(StorageKeys.ASSIGNMENTS, this.assignments);
-    await notificationService.notifyAssignmentAssigned(newAssignment);
-    return newAssignment;
-  }
-
-  /**
-   * Updates student-facing assignment submission status.
-   * Submitting NEVER awards XP; XP requires explicit Admin verification via verifyAssignmentByAdmin.
-   */
-  async updateAssignmentStatus(
-    id: string,
-    status: Exclude<StudentAssignment['status'], 'COMPLETED'>,
-    teacherFeedbackNotes?: string
-  ): Promise<StudentAssignment | undefined> {
-    const token = authService.getCurrentSession()?.token;
-    await request<StudentAssignment>(`/assignments/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: { status, teacherFeedbackNotes },
-      token,
-      timeoutMs: 2500,
-    });
-
-    const existing = await getItem<StudentAssignment[]>(StorageKeys.ASSIGNMENTS, []);
-    let updated: StudentAssignment | undefined;
-    this.assignments = (Array.isArray(existing) ? existing : []).map((a) => {
-      if (a.id === id) {
-        updated = {
-          ...a,
-          status,
-          adminVerified: status === 'REJECTED' ? false : a.adminVerified,
-          submittedAt: status === 'SUBMITTED' ? new Date().toISOString() : a.submittedAt,
-          teacherFeedbackNotes:
-            teacherFeedbackNotes !== undefined ? teacherFeedbackNotes : a.teacherFeedbackNotes,
-        };
-        return updated;
-      }
-      return a;
-    });
-    await setItem(StorageKeys.ASSIGNMENTS, this.assignments);
-    if (updated && (status === 'REVIEWED' || status === 'REJECTED')) {
-      await notificationService.notifyAssignmentStatusUpdated(updated);
-    }
-    return updated;
-  }
-
-  /**
-   * Authorized Admin / Educator verification step.
-   * Awards 30 XP strictly once ONLY when approved=true and confirmed by backend/verifier.
-   */
-  async verifyAssignmentByAdmin(params: {
-    assignmentId: string;
-    verifierId: string;
-    approved: boolean;
-    notes?: string;
+  async fetchAssignments(filters?: {
+    status?: AssignmentStatus;
+    studentId?: string;
   }): Promise<{
-    assignment: StudentAssignment | undefined;
-    xpAwarded: number;
+    items: StudentAssignment[];
+    fromCache: boolean;
+    offline: boolean;
+    error?: string;
   }> {
-    const token = authService.getCurrentSession()?.token;
-    const nowIso = new Date().toISOString();
+    const currentUser = authService.getCurrentUser();
+    const online = await isDeviceOnline();
+    const pendingQueuedIds = new Set<string>();
 
-    const apiRes = await request<StudentAssignment>(
-      `/assignments/${encodeURIComponent(params.assignmentId)}/verify`,
+    if (currentUser?.id) {
+      const queue = await syncQueue.getQueue(currentUser.id);
+      for (const op of queue) {
+        if (op.type === 'ASSIGNMENT_SUBMIT' && typeof op.payload?.assignmentId === 'string') {
+          pendingQueuedIds.add(op.payload.assignmentId);
+        }
+      }
+    }
+
+    if (!online) {
+      const saved = await getItem<StudentAssignment[]>(getCacheKey(), []);
+      let items = Array.isArray(saved) ? saved : [];
+      if (filters?.studentId) {
+        items = items.filter((a) => a.studentId === filters.studentId);
+      }
+      if (filters?.status) {
+        items = items.filter((a) => a.status === filters.status);
+      }
+      return {
+        items: items.map((a) => ({
+          ...a,
+          offlinePendingSync: a.offlinePendingSync || pendingQueuedIds.has(a.id),
+        })),
+        fromCache: true,
+        offline: true,
+        error:
+          currentUser?.role === 'TEACHER'
+            ? 'Loading assignments requires an internet connection.'
+            : 'Offline — showing cached assignments.',
+      };
+    }
+
+    const params = new URLSearchParams();
+    if (filters?.status) params.set('status', filters.status);
+    if (filters?.studentId) params.set('studentId', filters.studentId);
+    const qs = params.toString();
+
+    const apiRes = await request<{ items?: Record<string, any>[] }>(
+      `/assignments${qs ? `?${qs}` : ''}`,
       {
-        method: 'POST',
-        body: {
-          verifierId: params.verifierId,
-          approved: params.approved,
-          notes: params.notes,
-        },
-        token,
-        timeoutMs: 2500,
+        method: 'GET',
+        timeoutMs: 8000,
       }
     );
 
-    const existing = await getItem<StudentAssignment[]>(StorageKeys.ASSIGNMENTS, []);
-    let updated: StudentAssignment | undefined;
+    if (apiRes.error || !apiRes.data) {
+      return {
+        items: [],
+        fromCache: false,
+        offline: apiRes.status === 0,
+        error: apiRes.error || 'Could not load assignments.',
+      };
+    }
 
-    this.assignments = (Array.isArray(existing) ? existing : []).map((a) => {
-      if (a.id === params.assignmentId) {
-        if (!apiRes.error && apiRes.data) {
-          updated = apiRes.data;
-          return updated;
-        }
-        updated = {
-          ...a,
-          status: params.approved ? 'COMPLETED' : 'REJECTED',
-          adminVerified: params.approved,
-          verifiedAt: params.approved ? nowIso : undefined,
-          verifiedBy: params.approved ? params.verifierId : undefined,
-          teacherFeedbackNotes: params.notes ?? a.teacherFeedbackNotes,
+    const rawItems = Array.isArray(apiRes.data.items) ? apiRes.data.items : [];
+    const cached = await getItem<StudentAssignment[]>(getCacheKey(), []);
+    const cachedById = new Map<string, StudentAssignment>();
+    for (const prev of Array.isArray(cached) ? cached : []) {
+      if (prev?.id) cachedById.set(prev.id, prev);
+    }
+
+    const mapped = rawItems.map((row) => {
+      const item = mapAssignmentDto(row);
+      if (item.status === 'ASSIGNED' && pendingQueuedIds.has(item.id)) {
+        const localPrev = cachedById.get(item.id);
+        return {
+          ...item,
+          status: 'SUBMITTED' as AssignmentStatus,
+          submissionText: localPrev?.submissionText ?? item.submissionText,
+          submissionUrl: localPrev?.submissionUrl ?? item.submissionUrl,
+          submittedDay: localPrev?.submittedDay ?? item.submittedDay,
+          submittedAt: localPrev?.submittedAt ?? item.submittedAt,
+          offlinePendingSync: true,
         };
-        return updated;
       }
-      return a;
+      return { ...item, offlinePendingSync: false };
     });
 
-    await setItem(StorageKeys.ASSIGNMENTS, this.assignments);
+    if (!filters?.status && !filters?.studentId) {
+      await setItem(getCacheKey(), mapped);
+    }
 
-    let xpAwarded = 0;
-    if (updated && params.approved && isAssignmentVerifiedCompleted(updated)) {
-      const res = await xpService.awardReward({
-        userId: updated.studentId,
-        type: 'ASSIGNMENT_VERIFIED',
-        referenceKey: `assignment_verified:${updated.id}`,
-        amountOverride: XP_REWARD_RULES.ASSIGNMENT_VERIFIED,
-        description: `Verified assignment: ${updated.title}`,
-        countsForStreak: true,
-        incrementEligibleActivities: 1,
+    if (currentUser?.role === 'STUDENT' && currentUser.id) {
+      await this.reconcileVerifiedRewards(mapped, currentUser.id).catch(() => {});
+    }
+
+    return {
+      items: mapped,
+      fromCache: false,
+      offline: false,
+    };
+  }
+
+  async getAssignments(studentId?: string): Promise<StudentAssignment[]> {
+    const res = await this.fetchAssignments(
+      authService.getCurrentUser()?.role === 'TEACHER' && studentId
+        ? { studentId }
+        : undefined
+    );
+    if (res.error && !res.fromCache) {
+      throw new Error(res.error);
+    }
+    return res.items;
+  }
+
+  async getAssignmentById(id: string): Promise<StudentAssignment | undefined> {
+    const res = await this.fetchAssignments();
+    if (res.error && !res.fromCache) {
+      throw new Error(res.error);
+    }
+    return res.items.find((a) => a.id === id);
+  }
+
+  async createAssignment(input: {
+    studentId: string;
+    lessonId: string;
+    title: string;
+    instructions: string;
+    dueDay?: string;
+  }): Promise<StudentAssignment> {
+    const online = await isDeviceOnline();
+    if (!online) {
+      throw new Error(
+        'Creating an assignment needs an internet connection. Connect to continue.'
+      );
+    }
+
+    const apiRes = await request<Record<string, any>>('/assignments', {
+      method: 'POST',
+      body: {
+        studentId: input.studentId,
+        lessonId: input.lessonId,
+        title: input.title.trim(),
+        instructions: input.instructions.trim(),
+        ...(input.dueDay?.trim() ? { dueDay: input.dueDay.trim() } : {}),
+      },
+      timeoutMs: 8000,
+    });
+
+    if (apiRes.error || !apiRes.data) {
+      throw new Error(apiRes.error || 'Could not create assignment.');
+    }
+
+    const created = mapAssignmentDto(apiRes.data);
+    const existing = await getItem<StudentAssignment[]>(getCacheKey(), []);
+    await setItem(getCacheKey(), [
+      created,
+      ...(Array.isArray(existing) ? existing.filter((a) => a.id !== created.id) : []),
+    ]);
+    return created;
+  }
+
+  async submitAssignment(
+    id: string,
+    payload: { submissionText?: string; submissionUrl?: string }
+  ): Promise<{ assignment: StudentAssignment; queuedOffline: boolean }> {
+    const submissionText = payload.submissionText?.trim() || undefined;
+    const submissionUrl = payload.submissionUrl?.trim() || undefined;
+    if (!submissionText && !submissionUrl) {
+      throw new Error('Please write a short note or answer before submitting.');
+    }
+
+    const currentUserId = authService.getCurrentUser()?.id || '';
+    const submittedAtIso = formatIsoWithOffset(new Date(), DEFAULT_APP_TIMEZONE);
+    const submittedDay = getLocalDateKey(new Date(), DEFAULT_APP_TIMEZONE);
+    const submittedTime = getLocalTimeKey(new Date(), DEFAULT_APP_TIMEZONE);
+
+    const online = await isDeviceOnline();
+    if (online) {
+      const apiRes = await request<{
+        alreadySubmitted?: boolean;
+        assignment?: Record<string, any>;
+      }>(`/assignments/${encodeURIComponent(id)}/submit`, {
+        method: 'POST',
+        body: {
+          ...(submissionText ? { submissionText } : {}),
+          ...(submissionUrl ? { submissionUrl } : {}),
+          submittedAt: submittedAtIso,
+        },
+        timeoutMs: 8000,
       });
-      xpAwarded = res.xpAwarded;
+
+      if (!apiRes.error && apiRes.data?.assignment) {
+        const updated = {
+          ...mapAssignmentDto(apiRes.data.assignment),
+          offlinePendingSync: false,
+        };
+        await this.upsertCachedAssignment(updated);
+        return { assignment: updated, queuedOffline: false };
+      }
+
+      if (apiRes.status !== 0 && apiRes.status < 500) {
+        throw new Error(apiRes.error || 'Could not submit assignment.');
+      }
     }
 
-    if (updated) {
-      await notificationService.notifyAssignmentStatusUpdated(updated);
+    // Offline or network timeout: save locally immediately and queue `assignment_submit` in /sync/batch
+    if (!currentUserId) {
+      throw new Error('Please sign in again to submit your assignment.');
     }
 
-    return { assignment: updated, xpAwarded };
+    await syncEngine.enqueueAndSchedule(currentUserId, {
+      type: 'ASSIGNMENT_SUBMIT',
+      idempotencyKey: `assignment_submit:${id}`,
+      clientTime: submittedAtIso,
+      payload: {
+        assignmentId: id,
+        ...(submissionText ? { submissionText } : {}),
+        ...(submissionUrl ? { submissionUrl } : {}),
+        submittedAt: submittedAtIso,
+      },
+    });
+
+    const cached = await getItem<StudentAssignment[]>(getCacheKey(), []);
+    const existing = (Array.isArray(cached) ? cached : []).find((a) => a.id === id);
+    const updated: StudentAssignment = {
+      ...(existing || {
+        id,
+        teacherId: '',
+        teacherName: 'Lumina Educator',
+        studentId: currentUserId,
+        studentName: authService.getCurrentUser()?.name || 'Student',
+        subjectId: 'math',
+        title: 'Assignment',
+        instructions: '',
+        description: '',
+        lessonId: '',
+        dueDate: '',
+        xpReward: XP_REWARD_RULES.ASSIGNMENT_VERIFIED,
+      }),
+      status: 'SUBMITTED',
+      submissionText: submissionText ?? existing?.submissionText ?? null,
+      submissionUrl: submissionUrl ?? existing?.submissionUrl ?? null,
+      submittedDay,
+      submittedAt: submittedTime,
+      offlinePendingSync: true,
+    };
+
+    await this.upsertCachedAssignment(updated);
+    return { assignment: updated, queuedOffline: true };
+  }
+
+  private async upsertCachedAssignment(assignment: StudentAssignment): Promise<void> {
+    const existing = await getItem<StudentAssignment[]>(getCacheKey(), []);
+    const list = Array.isArray(existing) ? existing : [];
+    const next = list.some((a) => a.id === assignment.id)
+      ? list.map((a) => (a.id === assignment.id ? assignment : a))
+      : [assignment, ...list];
+    await setItem(getCacheKey(), next);
   }
 }
 

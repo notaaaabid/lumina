@@ -1,135 +1,252 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { Colors, Radius, Typography, Shadows, Spacing } from '../../../constants/theme';
+import { router, useLocalSearchParams, useFocusEffect } from 'expo-router';
+import { Colors, Radius, Typography, Shadows } from '../../../constants/theme';
 import { Header } from '../../../components/navigation/Header';
 import { Input } from '../../../components/common/Input';
 import { PrimaryButton } from '../../../components/common/PrimaryButton';
+import { EmptyState } from '../../../components/common/EmptyState';
+import { OfflineNoticeBar } from '../../../components/common/OfflineNoticeBar';
 import { useToast } from '../../../context/ToastContext';
+import { useIsOnline } from '../../../hooks/useIsOnline';
 import { sessionService } from '../../../services/sessions/sessionService';
-import { SubjectId } from '../../../types';
+import { TeacherSession } from '../../../types';
 
 export default function CreateFeedbackScreen() {
-  const [selectedStudent, setSelectedStudent] = useState('Alex Rivera');
-  const [understanding, setUnderstanding] = useState<'NEEDS_SUPPORT' | 'IMPROVING' | 'GOOD' | 'EXCELLENT'>('EXCELLENT');
-  const [difficulty, setDifficulty] = useState<'EASY' | 'MODERATE' | 'DIFFICULT'>('EASY');
-  const [studentNotes, setStudentNotes] = useState('');
-  const [privateNotes, setPrivateNotes] = useState('');
-  const [recommendedTopic, setRecommendedTopic] = useState('Visual Addition with 5s Blocks');
-  const [loading, setLoading] = useState(false);
-
+  const { sessionId: paramSessionId } = useLocalSearchParams<{ sessionId?: string }>();
+  const isOnline = useIsOnline();
   const { showSuccess, showError } = useToast();
 
-  const handleSubmit = async () => {
-    if (!studentNotes.trim()) {
-      showError('Please write student-visible feedback.');
+  const [pastSessions, setPastSessions] = useState<TeacherSession[]>([]);
+  const [selectedSessionId, setSelectedSessionId] = useState(paramSessionId || '');
+  const [engagementScore, setEngagementScore] = useState<number>(5);
+  const [summary, setSummary] = useState('');
+  const [strengths, setStrengths] = useState('');
+  const [nextSteps, setNextSteps] = useState('');
+  const [recommendedTopic, setRecommendedTopic] = useState('');
+  const [loadingInit, setLoadingInit] = useState(true);
+  const [initError, setInitError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const loadSessions = useCallback(async () => {
+    if (!isOnline) {
+      setLoadingInit(false);
       return;
     }
-    setLoading(true);
-    await sessionService.addSessionFeedback('sess_today_01', {
-      id: 'fb_' + Date.now(),
-      sessionId: 'sess_today_01',
-      studentId: 'usr_student_alex_01',
-      teacherId: 'tch_sarah_jenkins',
-      date: new Date().toLocaleDateString(),
-      understandingLevel: understanding,
-      difficultyPerceived: difficulty,
-      studentVisibleNotes: studentNotes,
-      privateTeacherNotes: privateNotes,
-      recommendedPracticeSubject: 'math',
-      recommendedTopic,
+    setInitError(null);
+    try {
+      const res = await sessionService.fetchSessions('past');
+      if (res.error && !res.fromCache) {
+        setInitError(res.error);
+        setPastSessions([]);
+      } else {
+        const eligible = res.items.filter((s) => s.status !== 'CANCELLED');
+        setPastSessions(eligible);
+        const chosenId =
+          paramSessionId && eligible.some((s) => s.id === paramSessionId)
+            ? paramSessionId
+            : eligible.find((s) => !s.feedback)?.id || eligible[0]?.id || '';
+        setSelectedSessionId(chosenId);
+
+        const chosenSession = eligible.find((s) => s.id === chosenId);
+        if (chosenSession?.feedback) {
+          setEngagementScore(chosenSession.feedback.engagementScore);
+          setSummary(chosenSession.feedback.summary || '');
+          setStrengths(chosenSession.feedback.strengths || '');
+          setNextSteps(chosenSession.feedback.nextSteps || '');
+          setRecommendedTopic(chosenSession.feedback.recommendedTopic || '');
+        }
+      }
+    } catch (e: any) {
+      setInitError(e?.message || 'Could not load past sessions.');
+    } finally {
+      setLoadingInit(false);
+    }
+  }, [isOnline, paramSessionId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadSessions();
+    }, [loadSessions])
+  );
+
+  const handleSelectSession = (sess: TeacherSession) => {
+    setSelectedSessionId(sess.id);
+    if (sess.feedback) {
+      setEngagementScore(sess.feedback.engagementScore);
+      setSummary(sess.feedback.summary || '');
+      setStrengths(sess.feedback.strengths || '');
+      setNextSteps(sess.feedback.nextSteps || '');
+      setRecommendedTopic(sess.feedback.recommendedTopic || '');
+    } else {
+      setEngagementScore(5);
+      setSummary('');
+      setStrengths('');
+      setNextSteps('');
+      setRecommendedTopic('');
+    }
+  };
+
+  const handleSubmit = async () => {
+    if (!isOnline) {
+      showError('Submitting feedback requires an internet connection.');
+      return;
+    }
+    if (!selectedSessionId) {
+      showError('Please choose a completed session first.');
+      return;
+    }
+    if (!summary.trim()) {
+      showError('Please write a brief summary for the student.');
+      return;
+    }
+
+    setSubmitting(true);
+    const res = await sessionService.submitFeedback(selectedSessionId, {
+      summary: summary.trim(),
+      strengths: strengths.trim() || undefined,
+      nextSteps: nextSteps.trim() || undefined,
+      recommendedTopic: recommendedTopic.trim() || undefined,
+      engagementScore,
     });
-    setLoading(false);
-    showSuccess('Feedback Sent! ⭐', `Shared with ${selectedStudent}.`);
+    setSubmitting(false);
+
+    if (!res.success) {
+      showError(res.error || 'Could not submit session feedback.');
+      return;
+    }
+
+    showSuccess('Feedback Saved!', 'Shared calmly with the student.');
     router.back();
   };
 
+  const activeSession = pastSessions.find((s) => s.id === selectedSessionId) || null;
+
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <Header title="Write Feedback" subtitle="Post-consultation evaluation" showBack />
+      <Header
+        title="Write Feedback"
+        subtitle="Post-session reflection"
+        showBack
+      />
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        <View style={styles.card}>
-          <Text style={styles.sectionLabel}>STUDENT</Text>
-          <Text style={styles.studentNameVal}>{selectedStudent}</Text>
+        {!isOnline ? (
+          <OfflineNoticeBar
+            message="Writing session feedback requires an internet connection."
+            style={{ marginBottom: 14 }}
+          />
+        ) : null}
 
-          {/* Understanding Level */}
-          <Text style={styles.sectionLabel}>OBSERVED UNDERSTANDING LEVEL</Text>
-          <View style={styles.pillsGrid}>
-            {(['NEEDS_SUPPORT', 'IMPROVING', 'GOOD', 'EXCELLENT'] as const).map((lvl) => {
-              const isSelected = understanding === lvl;
-              return (
-                <Pressable
-                  key={lvl}
-                  onPress={() => setUnderstanding(lvl)}
-                  style={[styles.pillBtn, isSelected && styles.pillBtnActive]}
-                >
-                  <Text style={[styles.pillBtnText, isSelected && styles.pillBtnTextActive]}>
-                    {lvl.replace('_', ' ')}
-                  </Text>
-                </Pressable>
-              );
-            })}
+        {loadingInit ? (
+          <EmptyState
+            title="Loading past sessions..."
+            message="Checking your completed sessions."
+          />
+        ) : initError ? (
+          <EmptyState
+            title="Could not load sessions"
+            message={initError}
+            actionTitle="Try Again"
+            onAction={() => {
+              setLoadingInit(true);
+              void loadSessions();
+            }}
+          />
+        ) : pastSessions.length === 0 ? (
+          <EmptyState
+            title="No completed sessions yet"
+            message="Session feedback can be written once a consultation finishes."
+            actionTitle="Back to Sessions"
+            onAction={() => router.back()}
+          />
+        ) : (
+          <View style={styles.card}>
+            <Text style={styles.sectionLabel}>1. SELECT PAST SESSION</Text>
+            <View style={styles.pillsGrid}>
+              {pastSessions.map((sess) => {
+                const isSelected = selectedSessionId === sess.id;
+                return (
+                  <Pressable
+                    key={sess.id}
+                    onPress={() => handleSelectSession(sess)}
+                    style={[styles.pillBtn, isSelected && styles.pillBtnActive]}
+                  >
+                    <Text style={[styles.pillBtnText, isSelected && styles.pillBtnTextActive]}>
+                      {sess.studentName} • {sess.date}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {activeSession ? (
+              <Text style={styles.studentNameVal}>
+                Session with {activeSession.studentName} ({activeSession.topic})
+              </Text>
+            ) : null}
+
+            <Text style={styles.sectionLabel}>2. ENGAGEMENT SCORE (1 TO 5)</Text>
+            <View style={styles.pillsGrid}>
+              {[1, 2, 3, 4, 5].map((score) => {
+                const isSelected = engagementScore === score;
+                return (
+                  <Pressable
+                    key={score}
+                    onPress={() => setEngagementScore(score)}
+                    style={[styles.pillBtn, isSelected && styles.pillBtnActive]}
+                  >
+                    <Text style={[styles.pillBtnText, isSelected && styles.pillBtnTextActive]}>
+                      {score} / 5
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <Input
+              label="Session Summary (Required)"
+              placeholder="Share calm, encouraging notes about how the session went..."
+              value={summary}
+              onChangeText={setSummary}
+              multiline
+              numberOfLines={3}
+              style={{ height: 80, textAlignVertical: 'top' }}
+              containerStyle={{ marginTop: 8 }}
+            />
+
+            <Input
+              label="Strengths Noticed (Optional)"
+              placeholder="e.g. Steady pace and thoughtful number grouping"
+              value={strengths}
+              onChangeText={setStrengths}
+            />
+
+            <Input
+              label="Gentle Next Steps (Optional)"
+              placeholder="e.g. Practice 1 short counting lesson this week"
+              value={nextSteps}
+              onChangeText={setNextSteps}
+            />
+
+            <Input
+              label="Recommended Topic (Optional)"
+              placeholder="e.g. Skip Counting by 2s"
+              value={recommendedTopic}
+              onChangeText={setRecommendedTopic}
+            />
+
+            <PrimaryButton
+              title="SUBMIT FEEDBACK"
+              onPress={handleSubmit}
+              loading={submitting}
+              disabled={!isOnline || submitting || !selectedSessionId}
+              size="large"
+              style={{ marginTop: 12 }}
+            />
           </View>
-
-          {/* Perceived Difficulty */}
-          <Text style={styles.sectionLabel}>STUDENT's PERCEIVED DIFFICULTY</Text>
-          <View style={styles.pillsGrid}>
-            {(['EASY', 'MODERATE', 'DIFFICULT'] as const).map((diff) => {
-              const isSelected = difficulty === diff;
-              return (
-                <Pressable
-                  key={diff}
-                  onPress={() => setDifficulty(diff)}
-                  style={[styles.pillBtn, isSelected && styles.pillBtnActive]}
-                >
-                  <Text style={[styles.pillBtnText, isSelected && styles.pillBtnTextActive]}>
-                    {diff}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          {/* Student-Visible Encouragement */}
-          <Input
-            label="Student-Visible Notes (Encouraging & Clear)"
-            placeholder="e.g. Great job recognizing addition patterns with blocks today!"
-            value={studentNotes}
-            onChangeText={setStudentNotes}
-            multiline
-            numberOfLines={3}
-            style={{ height: 80, textAlignVertical: 'top' }}
-            containerStyle={{ marginTop: 14 }}
-          />
-
-          {/* Private Clinical Teacher Notes */}
-          <Input
-            label="Private Teacher Notes (Confidential)"
-            placeholder="e.g. Alex responded very well to 3-step visual timer."
-            value={privateNotes}
-            onChangeText={setPrivateNotes}
-            multiline
-            numberOfLines={2}
-            style={{ height: 60, textAlignVertical: 'top' }}
-          />
-
-          <Input
-            label="Recommended Next Practice Topic"
-            value={recommendedTopic}
-            onChangeText={setRecommendedTopic}
-          />
-
-          <PrimaryButton
-            title="SUBMIT FEEDBACK"
-            onPress={handleSubmit}
-            loading={loading}
-            size="large"
-            style={{ marginTop: 12 }}
-          />
-        </View>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -160,9 +277,9 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
   studentNameVal: {
-    ...Typography.title,
+    ...Typography.subtitle,
     color: Colors.ink,
-    marginBottom: 12,
+    marginBottom: 14,
   },
   pillsGrid: {
     flexDirection: 'row',

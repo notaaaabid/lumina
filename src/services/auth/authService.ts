@@ -6,15 +6,24 @@
 
 import { getItem, setItem, removeItem, StorageKeys } from '../../lib/storage';
 import { request } from '../../lib/apiClient';
+import { syncQueue } from '../sync/syncQueue';
+import { syncEngine } from '../sync/syncEngine';
 import {
   User,
   StudentProfile,
   TeacherProfile,
   UserRole,
+  LearningLevel,
   TeacherApplication,
   StudentAssignment,
   TeacherSession,
 } from '../../types';
+
+const LEVEL_RANK: Record<LearningLevel, number> = {
+  BEGINNER: 1,
+  INTERMEDIATE: 2,
+  ADVANCED: 3,
+};
 
 export const DEFAULT_STUDENT_TIMEZONE = 'Asia/Kolkata';
 
@@ -245,23 +254,11 @@ class AuthService {
     const nextAvatar =
       updates.avatar !== undefined ? updates.avatar : this.currentSession.user.avatar;
 
-    const apiRes = await request<User>(
-      `/users/${encodeURIComponent(this.currentSession.user.id)}`,
-      {
-        method: 'PATCH',
-        body: { name: trimmedName, avatar: nextAvatar },
-        timeoutMs: 3500,
-      }
-    );
-
-    if (apiRes.error && apiRes.status !== 0) {
-      return { user: null, error: apiRes.error };
-    }
-
-    const updatedUser: User =
-      !apiRes.error && apiRes.data
-        ? { ...this.currentSession.user, ...apiRes.data, name: apiRes.data.name || trimmedName }
-        : { ...this.currentSession.user, name: trimmedName, avatar: nextAvatar };
+    const updatedUser: User = {
+      ...this.currentSession.user,
+      name: trimmedName,
+      avatar: nextAvatar,
+    };
 
     const updatedSession: AuthSession = {
       ...this.currentSession,
@@ -272,10 +269,21 @@ class AuthService {
     await this.persistUserProfileRecord(updatedUser);
     this.notifyListeners();
 
+    if (updates.name !== undefined) {
+      void syncEngine.enqueueAndSchedule(updatedUser.id, {
+        type: 'USER_PROFILE_UPDATE',
+        idempotencyKey: `user:${updatedUser.id}`,
+        payload: { name: trimmedName },
+      });
+    }
+
     return { user: updatedUser };
   }
 
-  async updateStudentProfile(updates: Partial<StudentProfile>): Promise<StudentProfile | null> {
+  async updateStudentProfile(
+    updates: Partial<StudentProfile>,
+    options?: { skipSyncEnqueue?: boolean }
+  ): Promise<StudentProfile | null> {
     if (!this.currentSession || !this.currentSession.studentProfile) return null;
     const updated: StudentProfile = {
       ...this.currentSession.studentProfile,
@@ -288,6 +296,46 @@ class AuthService {
     this.currentSession = { ...this.currentSession, studentProfile: updated };
     await this.persistStudentProfileRecord(updated);
     this.notifyListeners();
+
+    if (!options?.skipSyncEnqueue && updated.userId) {
+      const profilePayload: Record<string, unknown> = {};
+      if (updates.learningLevel !== undefined) {
+        profilePayload.learningLevel = updates.learningLevel;
+      }
+      if (updates.dailyGoalMinutes !== undefined) {
+        profilePayload.dailyGoalMinutes = updates.dailyGoalMinutes;
+      }
+      if (updates.timezone !== undefined) {
+        profilePayload.timezone = updates.timezone;
+      }
+      if (Object.keys(profilePayload).length > 0) {
+        void syncEngine.enqueueAndSchedule(updated.userId, {
+          type: 'STUDENT_PROFILE_UPDATE',
+          idempotencyKey: `profile:${updated.userId}`,
+          payload: profilePayload,
+        });
+      }
+
+      if (updates.accessibilitySettings) {
+        const a = updates.accessibilitySettings;
+        void syncEngine.enqueueAndSchedule(updated.userId, {
+          type: 'ACCESSIBILITY_UPDATE',
+          idempotencyKey: `a11y:${updated.userId}`,
+          payload: {
+            reducedMotion: Boolean(a.reducedAnimation),
+            highContrast: Boolean(a.highContrast),
+            soundEffects: Boolean(a.soundEnabled),
+            fontScale: a.textScaleMultiplier,
+            sensoryPreferences: {
+              textSize: a.textSize,
+              hapticsEnabled: a.hapticsEnabled,
+              audioInstructionsAutoplay: a.audioInstructionsAutoplay,
+            },
+          },
+        });
+      }
+    }
+
     return updated;
   }
 
@@ -339,12 +387,12 @@ class AuthService {
       userApp &&
       newStudentProfile &&
       (newStudentProfile.teacherApplicationStatus !== userApp.status ||
-        newStudentProfile.teacherApplicationReason !== userApp.rejectionReason)
+        newStudentProfile.teacherApplicationReason !== (userApp.rejectionReason ?? undefined))
     ) {
       newStudentProfile = {
         ...newStudentProfile,
         teacherApplicationStatus: userApp.status,
-        teacherApplicationReason: userApp.rejectionReason,
+        teacherApplicationReason: userApp.rejectionReason ?? undefined,
       };
       changed = true;
     }
@@ -474,6 +522,7 @@ class AuthService {
     ]);
 
     await Promise.all([
+      syncQueue.clearUserQueue(userId),
       setItem(
         StorageKeys.ASSIGNMENTS,
         Array.isArray(assignments) ? assignments.filter((a) => a.studentId !== userId) : []
@@ -511,3 +560,110 @@ class AuthService {
 }
 
 export const authService = new AuthService();
+
+syncEngine.registerMergeAdapter('studentProfile', async (pull) => {
+  if (!pull.studentProfile) return;
+  const session = authService.getCurrentSession();
+  if (!session || session.user.id !== pull.userId || !session.studentProfile) return;
+
+  const localProfile = session.studentProfile;
+  const serverLevel = pull.studentProfile.learningLevel || 'BEGINNER';
+  const localLevel = localProfile.learningLevel || 'BEGINNER';
+  // Level = higher of local and server
+  const mergedLevel =
+    LEVEL_RANK[serverLevel] > LEVEL_RANK[localLevel] ? serverLevel : localLevel;
+  const mergedCompleted = Boolean(
+    localProfile.onboardingAssessmentCompleted || pull.studentProfile.onboardingAssessmentCompleted
+  );
+
+  // One-time repair for pre-sync accounts where local assessment completed/advanced
+  // while the server still has onboardingAssessmentCompleted = false.
+  if (
+    pull.studentProfile.onboardingAssessmentCompleted === false &&
+    (localProfile.onboardingAssessmentCompleted || localLevel !== 'BEGINNER') &&
+    !pull.pendingOutbox.some((op) => op.type === 'ASSESSMENT_ONBOARDING')
+  ) {
+    const repairFlags = await getItem<Record<string, boolean>>('@lumina_student_profile_repaired_v1', {});
+    if (!repairFlags?.[pull.userId]) {
+      await setItem('@lumina_student_profile_repaired_v1', {
+        ...(repairFlags && typeof repairFlags === 'object' ? repairFlags : {}),
+        [pull.userId]: true,
+      });
+      const storedAssess = await getItem<
+        Record<
+          string,
+          {
+            answers?: Record<string, string>;
+            result?: {
+              overallScore?: number;
+              answers?: Record<string, string>;
+              subjectBreakdown?: Record<string, number>;
+            };
+            subjectLevels?: Record<string, LearningLevel>;
+          }
+        >
+      >(StorageKeys.ONBOARDING_ASSESSMENT, {});
+      const localAssess = storedAssess?.[pull.userId];
+
+      await syncEngine.enqueueAndSchedule(pull.userId, {
+        type: 'ASSESSMENT_ONBOARDING',
+        idempotencyKey: `assessment:onboarding:repair:${pull.userId}`,
+        payload: {
+          recommendedLevel: mergedLevel,
+          ...(localAssess?.result?.overallScore !== undefined
+            ? { scorePercent: localAssess.result.overallScore }
+            : {}),
+          answers: {
+            responses: localAssess?.answers ?? localAssess?.result?.answers ?? {},
+            subjectBreakdown: localAssess?.result?.subjectBreakdown,
+            subjectLevels: localProfile.subjectLevels ||
+              localAssess?.subjectLevels || {
+                math: mergedLevel,
+                english: mergedLevel,
+                general: mergedLevel,
+                lifeskills: mergedLevel,
+              },
+            repairedFromLocal: true,
+          },
+        },
+      });
+      if (mergedLevel !== 'BEGINNER') {
+        await syncEngine.enqueueAndSchedule(pull.userId, {
+          type: 'STUDENT_PROFILE_UPDATE',
+          idempotencyKey: `profile:${pull.userId}`,
+          payload: { learningLevel: mergedLevel },
+        });
+      }
+    }
+  }
+
+  const hasPendingProfileEdit = pull.pendingOutbox.some(
+    (op) => op.type === 'STUDENT_PROFILE_UPDATE'
+  );
+
+  const unlockedLevels: LearningLevel[] = mergedCompleted
+    ? Array.from(
+        new Set<LearningLevel>([
+          ...(localProfile.unlockedLevels || []).filter(
+            (lvl) => LEVEL_RANK[lvl] <= LEVEL_RANK[mergedLevel]
+          ),
+          mergedLevel,
+        ])
+      )
+    : [mergedLevel];
+
+  await authService.updateStudentProfile(
+    {
+      learningLevel: mergedLevel,
+      unlockedLevels,
+      onboardingAssessmentCompleted: mergedCompleted,
+      dailyGoalMinutes: hasPendingProfileEdit
+        ? localProfile.dailyGoalMinutes
+        : pull.studentProfile.dailyGoalMinutes || localProfile.dailyGoalMinutes,
+      timezone: hasPendingProfileEdit
+        ? localProfile.timezone
+        : pull.studentProfile.timezone || localProfile.timezone,
+    },
+    { skipSyncEnqueue: true }
+  );
+});

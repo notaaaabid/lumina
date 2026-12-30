@@ -36,7 +36,7 @@ export const Chart: React.FC<ChartProps> = ({
   const weekSeconds =
     totalWeekSeconds !== undefined
       ? totalWeekSeconds
-      : data.reduce((sum, d) => sum + d.durationSeconds, 0);
+      : data.reduce((sum, d) => sum + (d.activeSeconds ?? d.durationSeconds), 0);
   const weekTotalMinutes = Math.round(weekSeconds / 60);
   const hours = Math.floor(weekTotalMinutes / 60);
   const mins = weekTotalMinutes % 60;
@@ -53,7 +53,9 @@ export const Chart: React.FC<ChartProps> = ({
     data[0];
 
   const hasGoal = typeof dailyGoalMinutes === 'number' && dailyGoalMinutes > 0;
-  const selectedSeconds = selectedDay?.durationSeconds ?? 0;
+  const selectedSeconds = selectedDay
+    ? selectedDay.activeSeconds ?? selectedDay.durationSeconds
+    : 0;
   const goalSeconds = hasGoal ? dailyGoalMinutes * 60 : 0;
   const computedGoalPercent =
     hasGoal && goalSeconds > 0 ? Math.round((selectedSeconds / goalSeconds) * 100) : 0;
@@ -102,7 +104,9 @@ export const Chart: React.FC<ChartProps> = ({
               key={item.dateKey}
               onPress={() => onSelectDate(item.dateKey)}
               accessibilityRole="button"
-              accessibilityLabel={`${item.fullDateLabel}, ${item.xp} XP, ${formatDurationLabel(item.durationSeconds)}`}
+              accessibilityLabel={`${item.fullDateLabel}, ${item.xp} XP, ${formatDurationLabel(
+                item.activeSeconds ?? item.durationSeconds
+              )}`}
               accessibilityState={{ selected: isSelected }}
               style={styles.barCol}
             >

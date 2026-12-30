@@ -28,12 +28,14 @@ export interface TeacherCardProps {
   teacher: TeacherListItem;
   onBook: () => void;
   onPressProfile?: () => void;
+  bookDisabled?: boolean;
 }
 
 export const TeacherCard: React.FC<TeacherCardProps> = ({
   teacher,
   onBook,
   onPressProfile,
+  bookDisabled = false,
 }) => {
   const { settings } = useAccessibility();
 
@@ -139,8 +141,15 @@ export const TeacherCard: React.FC<TeacherCardProps> = ({
         <PrimaryButton
           title="Book"
           onPress={onBook}
+          disabled={bookDisabled}
           size="small"
-          trailingIcon={<Ionicons name="arrow-forward" size={15} color="#FFFFFF" />}
+          trailingIcon={
+            <Ionicons
+              name="arrow-forward"
+              size={15}
+              color={bookDisabled ? Colors.textMuted : '#FFFFFF'}
+            />
+          }
           style={styles.bookBtn}
         />
       </View>

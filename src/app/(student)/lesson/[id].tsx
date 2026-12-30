@@ -1,18 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   Pressable,
+  AppState,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, Radius, Typography, Shadows, Spacing } from '../../../constants/theme';
+import { Colors, Radius, Typography, Shadows } from '../../../constants/theme';
 import { ProgressBar } from '../../../components/learning/ProgressBar';
 import { PrimaryButton } from '../../../components/common/PrimaryButton';
-import { SecondaryButton } from '../../../components/common/SecondaryButton';
 import { AudioControl } from '../../../components/common/AudioControl';
 import { ConfirmationModal } from '../../../components/common/ConfirmationModal';
 import { useAccessibility } from '../../../context/AccessibilityContext';
@@ -23,29 +23,60 @@ import { sessionTimeService } from '../../../services/learning/sessionTimeServic
 import { feedbackService } from '../../../services/feedback/feedbackService';
 import {
   learningService,
-  MOCK_LESSONS,
+  LessonAttemptPayload,
 } from '../../../services/learning/learningService';
-import { Lesson, Activity, ActivityOption, LearningLevel } from '../../../types';
+import { contentService } from '../../../services/learning/contentService';
+import {
+  ActiveQuestionTimer,
+  buildSummarySubtitle,
+  computeFirstTryScore,
+  computeRecommendedNextStep,
+  createActiveQuestionTimer,
+  getQuestionTimerElapsedMs,
+  getShuffledMatchRightItems,
+  gradeFillInAnswer,
+  gradeMatchPairs,
+  gradeOrderSequence,
+  isValidMatchActivity,
+  parseValidOrderActivity,
+  pauseQuestionTimer,
+  prepareLessonSnapshot,
+  resumeQuestionTimer,
+} from '../../../services/learning/lessonActivityHelpers';
+import { toBackendSubject } from '../../../utils/learningMappings';
+import { formatIsoWithOffset } from '../../../utils/dateTime';
+import { Activity, Lesson, LearningLevel } from '../../../types';
 
 export default function LessonPlayerScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const lessonId = id || 'lesson_math_2';
+  const rawLessonId = id || 'lesson_math_2';
+  const lessonId = learningService.resolveCanonicalLessonId(rawLessonId);
 
   const [lesson, setLesson] = useState<Lesson | null>(null);
+  const [openSeed, setOpenSeed] = useState<string>('');
   const [currentActivityIdx, setCurrentActivityIdx] = useState(0);
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null);
   const [fillWord, setFillWord] = useState<string | null>(null);
+  const [selectedFillOptionId, setSelectedFillOptionId] = useState<string | null>(null);
   const [matchedPairs, setMatchedPairs] = useState<Record<string, string>>({});
+  // Interactive state for MATCH, ORDER, FILL_IN, MULTIPLE_CHOICE, TRUE_FALSE
   const [selectedLeftMatch, setSelectedLeftMatch] = useState<string | null>(null);
+  const [wrongMatchLeftIds, setWrongMatchLeftIds] = useState<string[]>([]);
+  const [wrongMatchRightIds, setWrongMatchRightIds] = useState<string[]>([]);
+  const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
+  const [hintRevealed, setHintRevealed] = useState(false);
 
   // States: QUESTION | FEEDBACK | SUMMARY
   const [viewState, setViewState] = useState<'QUESTION' | 'FEEDBACK' | 'SUMMARY'>('QUESTION');
   const [isCorrect, setIsCorrect] = useState(false);
   const [showExitModal, setShowExitModal] = useState(false);
-  const [totalScoreXP, setTotalScoreXP] = useState(0);
 
   const [earnedSummaryXP, setEarnedSummaryXP] = useState(0);
   const [summaryStreak, setSummaryStreak] = useState(0);
+  const [summaryFirstTryCount, setSummaryFirstTryCount] = useState(0);
+  const [summaryTotalCount, setSummaryTotalCount] = useState(0);
+  const [summaryNextStep, setSummaryNextStep] = useState('');
+  const [isCompleting, setIsCompleting] = useState(false);
   const [lockedInfo, setLockedInfo] = useState<{
     reason?: 'LEVEL_LOCKED' | 'LESSON_LOCKED';
     requiredLevel: LearningLevel;
@@ -53,35 +84,88 @@ export default function LessonPlayerScreen() {
     prerequisiteLessonTitle?: string;
   } | null>(null);
 
+  const sessionRunKeyRef = useRef<string>('');
+  const attemptClientIdsRef = useRef<Record<string, string>>({});
+  const questionTimerRef = useRef<ActiveQuestionTimer>(
+    createActiveQuestionTimer(AppState.currentState === 'active')
+  );
+  const attemptsCountByActivityRef = useRef<Record<string, number>>({});
+  const firstTryCorrectByActivityRef = useRef<Record<string, boolean>>({});
+  const hintUsedByActivityRef = useRef<Record<string, boolean>>({});
+  const completedActivityIdsRef = useRef<Record<string, boolean>>({});
+  const attemptRecordsByActivityRef = useRef<Record<string, LessonAttemptPayload>>({});
+  const completedCleanlyRef = useRef<boolean>(false);
+  const midwayFlushedRef = useRef<boolean>(false);
+  const currentLessonRef = useRef<Lesson | null>(null);
+  const viewStateRef = useRef<'QUESTION' | 'FEEDBACK' | 'SUMMARY'>('QUESTION');
+
   const { settings } = useAccessibility();
   const { user, studentProfile } = useAuth();
+  const userId = user?.id ?? null;
   const { showSuccess } = useToast();
+
+  useEffect(() => {
+    viewStateRef.current = viewState;
+  }, [viewState]);
 
   const { recordInteraction } = useActiveLearningTracker({
     enabled: !lockedInfo && Boolean(lesson) && viewState !== 'SUMMARY' && !showExitModal,
-    userId: user?.id,
+    userId: userId ?? undefined,
     activityType: 'LESSON',
     referenceId: lesson?.id || lessonId,
     subjectId: lesson?.subjectId,
+    lessonId: lesson?.id,
+    lessonTitle: lesson?.title,
     timezone: studentProfile?.timezone,
   });
 
+  // Pause & resume question response timer on background/foreground transitions
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') {
+        questionTimerRef.current = pauseQuestionTimer(questionTimerRef.current);
+      } else if (viewStateRef.current === 'QUESTION') {
+        questionTimerRef.current = resumeQuestionTimer(questionTimerRef.current);
+      }
+    });
+    return () => {
+      sub.remove();
+    };
+  }, []);
+
   useEffect(() => {
     let active = true;
-    setLesson(null);
-    setViewState('QUESTION');
-    setSelectedOptionId(null);
-    setFillWord(null);
-    setMatchedPairs({});
-    setSelectedLeftMatch(null);
+    sessionRunKeyRef.current = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    attemptClientIdsRef.current = {};
+    attemptsCountByActivityRef.current = {};
+    firstTryCorrectByActivityRef.current = {};
+    hintUsedByActivityRef.current = {};
+    completedActivityIdsRef.current = {};
+    attemptRecordsByActivityRef.current = {};
+    completedCleanlyRef.current = false;
+    midwayFlushedRef.current = false;
+    currentLessonRef.current = null;
+    questionTimerRef.current = createActiveQuestionTimer(AppState.currentState === 'active');
 
     Promise.all([
-      learningService.canAccessLesson(lessonId, user?.id),
+      learningService.canAccessLesson(lessonId, userId ?? undefined),
       learningService.getLesson(lessonId),
-      learningService.getLessonProgressById(user?.id, lessonId),
+      learningService.getLessonProgressById(userId ?? undefined, lessonId),
     ]).then(([access, l, savedProgress]) => {
       if (!active) return;
+      setViewState('QUESTION');
+      setSelectedOptionId(null);
+      setFillWord(null);
+      setSelectedFillOptionId(null);
+      setMatchedPairs({});
+      setSelectedLeftMatch(null);
+      setWrongMatchLeftIds([]);
+      setWrongMatchRightIds([]);
+      setSelectedOrderIds([]);
+      setHintRevealed(false);
+
       if (!access.allowed || !l) {
+        setLesson(null);
         setLockedInfo({
           reason: access.reason || 'LESSON_LOCKED',
           requiredLevel: access.requiredLevel,
@@ -90,21 +174,102 @@ export default function LessonPlayerScreen() {
         });
         return;
       }
+
+      // Safely filter out malformed MATCH / ORDER activities instead of crashing
+      const validActivities: Activity[] = l.activities.filter((act) => {
+        if (act.type === 'MATCH' && !isValidMatchActivity(act)) {
+          if (typeof __DEV__ !== 'undefined' && __DEV__) {
+            console.warn('[lesson] Skipping malformed MATCH activity', {
+              lessonId: l.id,
+              activityId: act.id,
+            });
+          }
+          return false;
+        }
+        if (act.type === 'ORDER' && !parseValidOrderActivity(act).valid) {
+          if (typeof __DEV__ !== 'undefined' && __DEV__) {
+            console.warn('[lesson] Skipping malformed ORDER activity', {
+              lessonId: l.id,
+              activityId: act.id,
+            });
+          }
+          return false;
+        }
+        return true;
+      });
+
+      const openRunKey = sessionRunKeyRef.current;
+      const baseNormalized: Lesson = {
+        ...l,
+        activities: validActivities.length > 0 ? validActivities : l.activities,
+      };
+      // Snapshot the lesson at open time so mid-lesson edits apply on the next open
+      const snapshotLesson = prepareLessonSnapshot(baseNormalized, openRunKey);
+      currentLessonRef.current = snapshotLesson;
       setLockedInfo(null);
-      setLesson(l);
-      learningService.recordLessonOpened(user?.id, l);
+      setOpenSeed(openRunKey);
+      setLesson(snapshotLesson);
+      void learningService.recordLessonOpened(userId ?? undefined, snapshotLesson);
+      void sessionTimeService.setCurrentLessonContext({
+        userId: userId ?? undefined,
+        lessonId: snapshotLesson.id,
+        subjectId: snapshotLesson.subjectId,
+      });
       const resumeIdx =
         savedProgress &&
         savedProgress.status === 'IN_PROGRESS' &&
-        savedProgress.currentActivityIndex < l.activities.length
+        savedProgress.currentActivityIndex < snapshotLesson.activities.length
           ? savedProgress.currentActivityIndex
           : 0;
+      for (let i = 0; i < resumeIdx; i += 1) {
+        completedActivityIdsRef.current[snapshotLesson.activities[i].id] = true;
+        firstTryCorrectByActivityRef.current[snapshotLesson.activities[i].id] = true;
+      }
       setCurrentActivityIdx(resumeIdx);
+      questionTimerRef.current = createActiveQuestionTimer(AppState.currentState === 'active');
     });
+
     return () => {
       active = false;
+      const loadedLesson = currentLessonRef.current;
+      const partialAttempts = Object.values(attemptRecordsByActivityRef.current);
+      if (
+        loadedLesson &&
+        !completedCleanlyRef.current &&
+        !midwayFlushedRef.current &&
+        partialAttempts.length > 0
+      ) {
+        midwayFlushedRef.current = true;
+        void learningService.recordMidwayAttempts({
+          userId: userId ?? undefined,
+          lessonId: loadedLesson.id,
+          sessionRunKey: sessionRunKeyRef.current,
+          attempts: partialAttempts,
+        });
+      }
     };
-  }, [lessonId, user?.id]);
+  }, [lessonId, userId]);
+
+  const activities = useMemo(() => lesson?.activities || [], [lesson]);
+  const currentActivity = activities[currentActivityIdx];
+
+  const shuffledMatchRight = useMemo(() => {
+    if (!currentActivity || currentActivity.type !== 'MATCH' || !currentActivity.matchingPairs) {
+      return [];
+    }
+    const mode = currentActivity.optionOrder === 'RANDOM' ? 'RANDOM' : 'FIXED';
+    const seedKey = mode === 'RANDOM' ? `${openSeed}:${currentActivity.id}` : currentActivity.id;
+    return getShuffledMatchRightItems(seedKey, currentActivity.matchingPairs, mode);
+  }, [currentActivity, openSeed]);
+
+  const parsedOrder = useMemo(() => {
+    if (!currentActivity || currentActivity.type !== 'ORDER') {
+      return { valid: false, sortedItems: [], shuffledItems: [] };
+    }
+    const shuffleSeed =
+      currentActivity.optionOrder === 'RANDOM' ? openSeed : undefined;
+    return parseValidOrderActivity(currentActivity, shuffleSeed);
+  }, [currentActivity, openSeed]);
 
   if (lockedInfo) {
     const isLevelLock = lockedInfo.reason === 'LEVEL_LOCKED';
@@ -136,7 +301,7 @@ export default function LessonPlayerScreen() {
     );
   }
 
-  if (!lesson) {
+  if (!lesson || !currentActivity) {
     return (
       <SafeAreaView style={styles.loadingContainer}>
         <Text style={styles.loadingText}>Preparing lesson...</Text>
@@ -144,35 +309,121 @@ export default function LessonPlayerScreen() {
     );
   }
 
-  const activities = lesson.activities;
-  const currentActivity = activities[currentActivityIdx];
-  const progressPercent =
+  const completedStepsCount =
     viewState === 'FEEDBACK' && isCorrect
-      ? Math.round(((currentActivityIdx + 1) / activities.length) * 100)
-      : Math.round((currentActivityIdx / activities.length) * 100);
+      ? Math.min(activities.length, currentActivityIdx + 1)
+      : currentActivityIdx;
+  const remainingCount = Math.max(0, activities.length - completedStepsCount);
+  const progressPercent = Math.round(
+    (completedStepsCount / Math.max(1, activities.length)) * 100
+  );
 
   const handleSelectOption = (optId: string) => {
     recordInteraction();
     setSelectedOptionId(optId);
   };
 
+  const handleToggleHint = () => {
+    recordInteraction();
+    if (!currentActivity.hint) return;
+    setHintRevealed((prev) => {
+      const next = !prev;
+      if (next) {
+        hintUsedByActivityRef.current[currentActivity.id] = true;
+      }
+      return next;
+    });
+  };
+
+  const isCheckEnabled = (() => {
+    if (currentActivity.type === 'MATCH') {
+      const totalPairs = currentActivity.matchingPairs?.length || 0;
+      return totalPairs > 0 && Object.keys(matchedPairs).length === totalPairs;
+    }
+    if (currentActivity.type === 'ORDER') {
+      return parsedOrder.valid && selectedOrderIds.length === parsedOrder.sortedItems.length;
+    }
+    if (currentActivity.type === 'FILL_IN') {
+      return Boolean(selectedFillOptionId || fillWord);
+    }
+    return Boolean(selectedOptionId);
+  })();
+
   const handleCheckAnswer = async () => {
     recordInteraction();
     let correct = false;
+    let nextWrongLeftIds: string[] = [];
+    let nextWrongRightIds: string[] = [];
 
-    if (currentActivity.type === 'MATCH') {
-      correct = true; // Match completed
-    } else if (currentActivity.type === 'FILL_IN') {
-      correct = fillWord === currentActivity.fillInBlank?.correctWord;
+    if (currentActivity.type === 'MATCH' && currentActivity.matchingPairs) {
+      const matchGrade = gradeMatchPairs(currentActivity.matchingPairs, matchedPairs);
+      correct = matchGrade.isCorrect;
+      nextWrongLeftIds = matchGrade.wrongLeftIds;
+      nextWrongRightIds = matchGrade.wrongRightIds;
+    } else if (currentActivity.type === 'ORDER') {
+      const orderGrade = gradeOrderSequence(parsedOrder.sortedItems, selectedOrderIds);
+      correct = orderGrade.isCorrect;
+    } else if (currentActivity.type === 'FILL_IN' && currentActivity.fillInBlank) {
+      correct = gradeFillInAnswer(
+        currentActivity.fillInBlank,
+        selectedFillOptionId,
+        fillWord
+      );
     } else {
       correct = selectedOptionId === currentActivity.correctOptionId;
     }
+
+    setWrongMatchLeftIds(nextWrongLeftIds);
+    setWrongMatchRightIds(nextWrongRightIds);
+
+    const prevCount = attemptsCountByActivityRef.current[currentActivity.id] || 0;
+    const nextCount = prevCount + 1;
+    attemptsCountByActivityRef.current[currentActivity.id] = nextCount;
+
+    if (prevCount === 0) {
+      firstTryCorrectByActivityRef.current[currentActivity.id] = correct;
+    }
+
+    // Wrong answers automatically display the hint on feedback
+    if (!correct && currentActivity.hint) {
+      hintUsedByActivityRef.current[currentActivity.id] = true;
+    }
+    const hintUsed = Boolean(hintUsedByActivityRef.current[currentActivity.id]);
+
+    if (correct) {
+      questionTimerRef.current = pauseQuestionTimer(questionTimerRef.current);
+      completedActivityIdsRef.current[currentActivity.id] = true;
+    }
+    const responseTimeMs = getQuestionTimerElapsedMs(questionTimerRef.current);
+
+    if (!attemptClientIdsRef.current[currentActivity.id]) {
+      attemptClientIdsRef.current[currentActivity.id] =
+        `att_${sessionRunKeyRef.current}_${currentActivity.id}`;
+    }
+    const stableAttemptId = attemptClientIdsRef.current[currentActivity.id];
+    const firstTryIsCorrect = Boolean(firstTryCorrectByActivityRef.current[currentActivity.id]);
+    const attemptNow = new Date();
+
+    // Update the single telemetry record for this activity (never duplicate rows on retries)
+    attemptRecordsByActivityRef.current[currentActivity.id] = {
+      id: stableAttemptId,
+      lessonId: learningService.resolveCanonicalLessonId(lesson.id),
+      activityId: currentActivity.id,
+      topic: lesson.title,
+      subject: toBackendSubject(lesson.subjectId),
+      lessonTitle: lesson.title,
+      isCorrect: firstTryIsCorrect,
+      attemptsCount: nextCount,
+      hintUsed,
+      responseTimeMs,
+      createdAt: formatIsoWithOffset(attemptNow, studentProfile?.timezone),
+    };
 
     setIsCorrect(correct);
     if (correct) {
       void feedbackService.trigger('CORRECT_ANSWER');
       if (currentActivityIdx < activities.length - 1) {
-        await learningService.startOrUpdateLessonProgress(user?.id, {
+        await learningService.startOrUpdateLessonProgress(userId ?? undefined, {
           lessonId: lesson.id,
           subjectId: lesson.subjectId,
           nodeId: lesson.nodeId,
@@ -190,37 +441,59 @@ export default function LessonPlayerScreen() {
     setViewState('FEEDBACK');
   };
 
-  const handleContinueAfterFeedback = async () => {
-    recordInteraction();
-    if (currentActivityIdx < activities.length - 1) {
-      const nextIdx = currentActivityIdx + 1;
-      setCurrentActivityIdx(nextIdx);
-      setSelectedOptionId(null);
-      setFillWord(null);
-      setMatchedPairs({});
-      setSelectedLeftMatch(null);
+  const submitLessonCompletion = async () => {
+    // Mastery gate: never complete if any activity is unanswered or wrong
+    const allActivitiesMastered = activities.every(
+      (act) => completedActivityIdsRef.current[act.id] === true
+    );
+    if (!allActivitiesMastered) {
       setViewState('QUESTION');
-      await learningService.startOrUpdateLessonProgress(user?.id, {
-        lessonId: lesson.id,
-        subjectId: lesson.subjectId,
-        nodeId: lesson.nodeId,
-        level: lesson.level,
-        title: lesson.title,
-        description: lesson.description,
-        currentActivityIndex: nextIdx,
-        completedActivitiesCount: nextIdx,
-        totalActivities: activities.length,
-      });
-    } else {
+      return;
+    }
+
+    setIsCompleting(true);
+    try {
       await sessionTimeService.endActiveSession();
-      // Finished all activities — award centralized Lesson Completion XP (20 XP first valid completion)
+      const { total, firstTryCount, scorePercent } = computeFirstTryScore(
+        activities,
+        firstTryCorrectByActivityRef.current
+      );
+
+      completedCleanlyRef.current = true;
+      midwayFlushedRef.current = true;
+
       const result = await learningService.completeLesson(
         lesson.id,
-        100,
-        user?.id
+        scorePercent,
+        userId ?? undefined,
+        Object.values(attemptRecordsByActivityRef.current)
       );
+
+      const [unlockedNextLesson, sameLevelLessons] = await Promise.all([
+        result.unlockedNextLessonId
+          ? learningService.getLesson(result.unlockedNextLessonId)
+          : Promise.resolve(null),
+        contentService.getActiveLessons(
+          { subjectId: lesson.subjectId, level: lesson.level },
+          userId ?? undefined
+        ),
+      ]);
+
       setEarnedSummaryXP(result.xpEarned);
       setSummaryStreak(result.newStreak);
+      setSummaryFirstTryCount(firstTryCount);
+      setSummaryTotalCount(total);
+      setSummaryNextStep(
+        computeRecommendedNextStep({
+          lesson,
+          unlockedNextLessonId: result.unlockedNextLessonId,
+          unlockedNextLesson,
+          sameLevelLessons,
+          unlockedNextLevel: result.unlockedNextLevel,
+          journeyCompleted: result.journeyCompleted,
+        })
+      );
+
       if (result.unlockedNextLevel) {
         void feedbackService.trigger('MILESTONE_REACHED');
         const nextLabel =
@@ -234,6 +507,30 @@ export default function LessonPlayerScreen() {
         void feedbackService.trigger('LESSON_COMPLETED');
       }
       setViewState('SUMMARY');
+    } finally {
+      setIsCompleting(false);
+    }
+  };
+
+  const handleContinueAfterFeedback = async () => {
+    recordInteraction();
+    if (!isCorrect) return;
+    if (currentActivityIdx < activities.length - 1) {
+      const nextIdx = currentActivityIdx + 1;
+      setCurrentActivityIdx(nextIdx);
+      setSelectedOptionId(null);
+      setFillWord(null);
+      setSelectedFillOptionId(null);
+      setMatchedPairs({});
+      setSelectedLeftMatch(null);
+      setWrongMatchLeftIds([]);
+      setWrongMatchRightIds([]);
+      setSelectedOrderIds([]);
+      setHintRevealed(false);
+      questionTimerRef.current = createActiveQuestionTimer(AppState.currentState === 'active');
+      setViewState('QUESTION');
+    } else {
+      await submitLessonCompletion();
     }
   };
 
@@ -241,11 +538,30 @@ export default function LessonPlayerScreen() {
     recordInteraction();
     setSelectedOptionId(null);
     setFillWord(null);
+    setSelectedFillOptionId(null);
+    setMatchedPairs({});
+    setSelectedLeftMatch(null);
+    setWrongMatchLeftIds([]);
+    setWrongMatchRightIds([]);
+    setSelectedOrderIds([]);
+    // Keep questionTimerRef running across retries so responseTimeMs spans first appear -> correct answer
+    questionTimerRef.current = resumeQuestionTimer(questionTimerRef.current);
     setViewState('QUESTION');
   };
 
-  // Exit dialog
+  // Exit dialog (midway exit flushes accumulated attempts without completing the lesson)
   const handleExitConfirm = async () => {
+    questionTimerRef.current = pauseQuestionTimer(questionTimerRef.current);
+    const partialAttempts = Object.values(attemptRecordsByActivityRef.current);
+    if (!completedCleanlyRef.current && !midwayFlushedRef.current && partialAttempts.length > 0) {
+      midwayFlushedRef.current = true;
+      await learningService.recordMidwayAttempts({
+        userId: userId ?? undefined,
+        lessonId: lesson.id,
+        sessionRunKey: sessionRunKeyRef.current,
+        attempts: partialAttempts,
+      });
+    }
     await sessionTimeService.endActiveSession();
     setShowExitModal(false);
     router.back();
@@ -255,6 +571,8 @@ export default function LessonPlayerScreen() {
   // SUMMARY VIEW
   // --------------------------------------------------------------------------
   if (viewState === 'SUMMARY') {
+    const firstTryAccuracySubtitle = buildSummarySubtitle(summaryTotalCount, summaryFirstTryCount);
+
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.summaryWrap}>
@@ -271,8 +589,13 @@ export default function LessonPlayerScreen() {
             Lesson Completed! 🎉
           </Text>
 
-          <Text style={styles.summarySubtitle}>
-            Wonderful focus and calm steady learning today.
+          <Text
+            style={[
+              styles.summarySubtitle,
+              { fontSize: Typography.bodyLarge.fontSize * settings.textScaleMultiplier },
+            ]}
+          >
+            {firstTryAccuracySubtitle}
           </Text>
 
           <View style={styles.rewardCard}>
@@ -294,17 +617,26 @@ export default function LessonPlayerScreen() {
 
             <View style={styles.rewardItem}>
               <Ionicons name="star" size={24} color={Colors.yellow} />
-              <Text style={styles.rewardVal}>3 Stars</Text>
-              <Text style={styles.rewardLabel}>Mastery</Text>
+              <Text style={styles.rewardVal}>
+                {summaryFirstTryCount}/{summaryTotalCount}
+              </Text>
+              <Text style={styles.rewardLabel}>First Try</Text>
             </View>
           </View>
 
-          <View style={styles.nextUpBox}>
-            <Text style={styles.nextUpTitle}>✨ Recommended Next Step</Text>
-            <Text style={styles.nextUpText}>
-              Keep the momentum going with English feelings & descriptive words.
-            </Text>
-          </View>
+          {summaryNextStep ? (
+            <View style={styles.nextUpBox}>
+              <Text style={styles.nextUpTitle}>✨ Recommended Next Step</Text>
+              <Text
+                style={[
+                  styles.nextUpText,
+                  { fontSize: Typography.body.fontSize * settings.textScaleMultiplier },
+                ]}
+              >
+                {summaryNextStep}
+              </Text>
+            </View>
+          ) : null}
 
           <PrimaryButton
             title="CONTINUE"
@@ -342,7 +674,8 @@ export default function LessonPlayerScreen() {
             router.push({
               pathname: '/(student)/ai/assistant',
               params: {
-                subject: lesson.subjectId,
+                subject: toBackendSubject(lesson.subjectId),
+                lessonId: learningService.resolveCanonicalLessonId(lesson.id),
                 topic: lesson.title,
               },
             })
@@ -356,8 +689,14 @@ export default function LessonPlayerScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        {/* Topic Title */}
-        <Text style={styles.topicHeader}>{lesson.title}</Text>
+        {/* Topic Title & Remaining Step Counter */}
+        <View style={styles.stepHeaderRow}>
+          <Text style={[styles.topicHeader, { flex: 1 }]}>{lesson.title}</Text>
+          <Text style={styles.stepCounterText}>
+            Step {Math.min(currentActivityIdx + 1, activities.length)} of {activities.length} ·{' '}
+            {remainingCount} remaining
+          </Text>
+        </View>
 
         {/* Audio instructions control */}
         {currentActivity.promptAudioText ? (
@@ -380,56 +719,199 @@ export default function LessonPlayerScreen() {
         {/* Activity Presentation */}
         {currentActivity.type === 'MATCH' && currentActivity.matchingPairs ? (
           <View style={styles.matchWrap}>
-            <Text style={styles.matchPrompt}>Tap pairs to connect problem and total:</Text>
+            <Text style={styles.matchPrompt}>
+              Tap a left item, then its matching right item (tap a paired item to undo):
+            </Text>
             <View style={styles.pairsRow}>
               <View style={styles.matchCol}>
                 {currentActivity.matchingPairs.map((p) => {
                   const isSelected = selectedLeftMatch === p.id;
-                  const isMatched = !!matchedPairs[p.id];
+                  const pairedRightId = matchedPairs[p.id];
+                  const pairedRightObj = pairedRightId
+                    ? currentActivity.matchingPairs?.find((item) => item.id === pairedRightId)
+                    : undefined;
+                  const pairIdx = pairedRightId
+                    ? Object.keys(matchedPairs).indexOf(p.id) + 1
+                    : null;
+                  const isWrong =
+                    viewState === 'FEEDBACK' && !isCorrect && wrongMatchLeftIds.includes(p.id);
                   return (
                     <Pressable
                       key={p.id}
-                      onPress={() => setSelectedLeftMatch(p.id)}
+                      onPress={() => {
+                        if (viewState !== 'QUESTION') return;
+                        recordInteraction();
+                        if (pairedRightId) {
+                          setMatchedPairs((prev) => {
+                            const next = { ...prev };
+                            delete next[p.id];
+                            return next;
+                          });
+                          setSelectedLeftMatch(null);
+                          return;
+                        }
+                        setSelectedLeftMatch((curr) => (curr === p.id ? null : p.id));
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${p.left}${pairedRightObj ? `, paired with ${pairedRightObj.right}` : ''}`}
                       style={[
                         styles.matchCard,
                         isSelected && styles.matchCardSelected,
-                        isMatched && styles.matchCardMatched,
+                        Boolean(pairedRightId) && !isWrong && styles.matchCardMatched,
+                        isWrong && styles.matchCardWrong,
                       ]}
                     >
-                      <Text style={styles.matchCardText}>{p.left}</Text>
+                      <Text
+                        style={[
+                          styles.matchCardText,
+                          { fontSize: Typography.bodyLarge.fontSize * settings.textScaleMultiplier },
+                        ]}
+                      >
+                        {p.left}
+                      </Text>
+                      {pairIdx ? (
+                        <View style={styles.pairBadge}>
+                          <Text style={styles.pairBadgeText}>{pairIdx}</Text>
+                        </View>
+                      ) : null}
                     </Pressable>
                   );
                 })}
               </View>
 
               <View style={styles.matchCol}>
-                {currentActivity.matchingPairs.map((p) => {
-                  const isMatched = Object.values(matchedPairs).includes(p.right);
+                {shuffledMatchRight.map((p) => {
+                  const pairedEntry = Object.entries(matchedPairs).find(
+                    ([, val]) => val === p.id
+                  );
+                  const pairIdx = pairedEntry
+                    ? Object.keys(matchedPairs).indexOf(pairedEntry[0]) + 1
+                    : null;
+                  const isWrong =
+                    viewState === 'FEEDBACK' &&
+                    !isCorrect &&
+                    wrongMatchRightIds.includes(p.id);
                   return (
                     <Pressable
-                      key={p.right}
+                      key={`${p.id}_r`}
                       onPress={() => {
+                        if (viewState !== 'QUESTION') return;
+                        recordInteraction();
                         if (selectedLeftMatch) {
-                          setMatchedPairs((prev) => ({
-                            ...prev,
-                            [selectedLeftMatch]: p.right,
-                          }));
+                          setMatchedPairs((prev) => {
+                            const next: Record<string, string> = {};
+                            for (const [k, v] of Object.entries(prev)) {
+                              if (v !== p.id) {
+                                next[k] = v;
+                              }
+                            }
+                            next[selectedLeftMatch] = p.id;
+                            return next;
+                          });
                           setSelectedLeftMatch(null);
+                        } else if (pairedEntry) {
+                          const leftKeyToUndo = pairedEntry[0];
+                          setMatchedPairs((prev) => {
+                            const next = { ...prev };
+                            delete next[leftKeyToUndo];
+                            return next;
+                          });
                         }
                       }}
-                      style={[styles.matchCard, isMatched && styles.matchCardMatched]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${p.right}${pairIdx ? `, paired ${pairIdx}` : ''}`}
+                      style={[
+                        styles.matchCard,
+                        Boolean(pairedEntry) && !isWrong && styles.matchCardMatched,
+                        isWrong && styles.matchCardWrong,
+                      ]}
                     >
-                      <Text style={styles.matchCardText}>{p.right}</Text>
+                      <Text
+                        style={[
+                          styles.matchCardText,
+                          { fontSize: Typography.bodyLarge.fontSize * settings.textScaleMultiplier },
+                        ]}
+                      >
+                        {p.right}
+                      </Text>
+                      {pairIdx ? (
+                        <View style={styles.pairBadge}>
+                          <Text style={styles.pairBadgeText}>{pairIdx}</Text>
+                        </View>
+                      ) : null}
                     </Pressable>
                   );
                 })}
               </View>
             </View>
           </View>
+        ) : currentActivity.type === 'ORDER' && parsedOrder.valid ? (
+          <View style={styles.orderWrap}>
+            <Text style={styles.matchPrompt}>
+              Tap the cards in order from first to last (tap a numbered card to undo):
+            </Text>
+            <View style={styles.optionsList}>
+              {parsedOrder.shuffledItems.map((item) => {
+                const orderPosition = selectedOrderIds.indexOf(item.id);
+                const isSelected = orderPosition >= 0;
+                return (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => {
+                      if (viewState !== 'QUESTION') return;
+                      recordInteraction();
+                      setSelectedOrderIds((prev) =>
+                        prev.includes(item.id)
+                          ? prev.filter((idVal) => idVal !== item.id)
+                          : [...prev, item.id]
+                      );
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${item.text}${isSelected ? `, position ${orderPosition + 1}` : ''}`}
+                    accessibilityState={{ selected: isSelected }}
+                    style={[
+                      styles.orderCard,
+                      isSelected && styles.optionCardSelected,
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.orderNumberBadge,
+                        isSelected && styles.orderNumberBadgeActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.orderNumberText,
+                          isSelected && { color: '#FFFFFF' },
+                        ]}
+                      >
+                        {isSelected ? orderPosition + 1 : '·'}
+                      </Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.optionText,
+                        isSelected && styles.optionTextSelected,
+                        { fontSize: Typography.bodyLarge.fontSize * settings.textScaleMultiplier },
+                      ]}
+                    >
+                      {item.text}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
         ) : currentActivity.type === 'FILL_IN' && currentActivity.fillInBlank ? (
           <View style={styles.fillInWrap}>
             <View style={styles.sentenceCard}>
-              <Text style={styles.sentenceText}>
+              <Text
+                style={[
+                  styles.sentenceText,
+                  { fontSize: Typography.title.fontSize * settings.textScaleMultiplier },
+                ]}
+              >
                 {currentActivity.fillInBlank.sentenceWithBlank.replace(
                   '[BLANK]',
                   fillWord ? `[ ${fillWord} ]` : '____'
@@ -439,36 +921,58 @@ export default function LessonPlayerScreen() {
 
             <Text style={styles.pickWordLabel}>Choose the word:</Text>
             <View style={styles.fillOptionsRow}>
-              {currentActivity.fillInBlank.options.map((opt) => (
-                <Pressable
-                  key={opt}
-                  onPress={() => setFillWord(opt)}
-                  style={[
-                    styles.fillOptionChip,
-                    fillWord === opt && styles.fillOptionChipActive,
-                  ]}
-                >
-                  <Text
+              {(currentActivity.fillInBlank.optionItems ||
+                currentActivity.fillInBlank.options.map((text, idx) => ({
+                  id: `opt_${idx}_${text}`,
+                  text,
+                }))
+              ).map((opt) => {
+                const isSelected = selectedFillOptionId
+                  ? selectedFillOptionId === opt.id
+                  : fillWord === opt.text;
+                return (
+                  <Pressable
+                    key={opt.id}
+                    onPress={() => {
+                      if (viewState !== 'QUESTION') return;
+                      recordInteraction();
+                      setSelectedFillOptionId(opt.id);
+                      setFillWord(opt.text);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={opt.text}
+                    accessibilityState={{ selected: isSelected }}
                     style={[
-                      styles.fillOptionText,
-                      fillWord === opt && { color: '#FFFFFF', fontWeight: '800' },
+                      styles.fillOptionChip,
+                      isSelected && styles.fillOptionChipActive,
                     ]}
                   >
-                    {opt}
-                  </Text>
-                </Pressable>
-              ))}
+                    <Text
+                      style={[
+                        styles.fillOptionText,
+                        { fontSize: Typography.subtitle.fontSize * settings.textScaleMultiplier },
+                        isSelected && { color: '#FFFFFF', fontWeight: '800' },
+                      ]}
+                    >
+                      {opt.text}
+                    </Text>
+                  </Pressable>
+                );
+              })}
             </View>
           </View>
         ) : (
-          /* Multiple Choice / True-False / Image Choice Options */
+          /* Multiple Choice / True-False Options */
           <View style={styles.optionsList}>
             {currentActivity.options?.map((opt) => {
               const isSelected = selectedOptionId === opt.id;
               return (
                 <Pressable
                   key={opt.id}
-                  onPress={() => handleSelectOption(opt.id)}
+                  onPress={() => {
+                    if (viewState !== 'QUESTION') return;
+                    handleSelectOption(opt.id);
+                  }}
                   accessibilityRole="button"
                   accessibilityLabel={opt.text}
                   accessibilityState={{ selected: isSelected }}
@@ -501,13 +1005,32 @@ export default function LessonPlayerScreen() {
           </View>
         )}
 
-        {/* Calm Hint Box */}
-        {currentActivity.hint && !settings.simpleInterface && (
-          <View style={styles.hintBox}>
-            <Ionicons name="bulb-outline" size={16} color="#8A6200" style={{ marginRight: 6 }} />
-            <Text style={styles.hintText}>Tip: {currentActivity.hint}</Text>
-          </View>
-        )}
+        {/* Optional Calm Hint Toggle */}
+        {currentActivity.hint ? (
+          hintRevealed ? (
+            <View style={styles.hintBox}>
+              <Ionicons name="bulb-outline" size={16} color="#8A6200" style={{ marginRight: 6 }} />
+              <Text
+                style={[
+                  styles.hintText,
+                  { fontSize: Typography.caption.fontSize * settings.textScaleMultiplier },
+                ]}
+              >
+                Tip: {currentActivity.hint}
+              </Text>
+            </View>
+          ) : viewState === 'QUESTION' ? (
+            <Pressable
+              onPress={handleToggleHint}
+              accessibilityRole="button"
+              accessibilityLabel="Need a hint"
+              style={styles.needHintBtn}
+            >
+              <Ionicons name="bulb-outline" size={15} color="#8A6200" style={{ marginRight: 6 }} />
+              <Text style={styles.needHintText}>Need a hint?</Text>
+            </Pressable>
+          ) : null
+        ) : null}
       </ScrollView>
 
       {/* Bottom Action Footer */}
@@ -515,8 +1038,10 @@ export default function LessonPlayerScreen() {
         <View style={styles.bottomFooter}>
           <PrimaryButton
             title="CHECK ANSWER"
-            onPress={handleCheckAnswer}
-            disabled={!selectedOptionId && !fillWord && Object.keys(matchedPairs).length === 0}
+            onPress={() => {
+              void handleCheckAnswer();
+            }}
+            disabled={!isCheckEnabled}
             size="large"
           />
         </View>
@@ -562,7 +1087,11 @@ export default function LessonPlayerScreen() {
             ) : (
               <PrimaryButton
                 title="CONTINUE"
-                onPress={handleContinueAfterFeedback}
+                onPress={() => {
+                  void handleContinueAfterFeedback();
+                }}
+                loading={isCompleting}
+                disabled={isCompleting}
                 variant="primary"
                 size="medium"
                 style={{ flex: 1 }}
@@ -706,12 +1235,17 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   matchCard: {
+    flexDirection: 'row',
     backgroundColor: '#FFFFFF',
     borderWidth: 1.5,
     borderColor: Colors.border,
     borderRadius: Radius.xl,
     paddingVertical: 14,
+    paddingHorizontal: 12,
     alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 54,
+    gap: 8,
     ...Shadows.subtle,
   },
   matchCardSelected: {
@@ -722,10 +1256,93 @@ const styles = StyleSheet.create({
     borderColor: Colors.mintDark,
     backgroundColor: Colors.mintLight,
   },
+  matchCardWrong: {
+    borderColor: Colors.butterDark,
+    backgroundColor: Colors.butterLight,
+  },
   matchCardText: {
     ...Typography.bodyLarge,
     fontWeight: '700',
     color: Colors.ink,
+    textAlign: 'center',
+    flexShrink: 1,
+  },
+  pairBadge: {
+    width: 22,
+    height: 22,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.lavenderDark,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pairBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  orderWrap: {
+    marginBottom: 20,
+  },
+  orderCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 16,
+    minHeight: 58,
+    borderRadius: Radius.xl,
+    borderWidth: 1.5,
+    borderColor: Colors.border,
+    backgroundColor: '#FFFFFF',
+    ...Shadows.card,
+  },
+  orderNumberBadge: {
+    width: 30,
+    height: 30,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 14,
+  },
+  orderNumberBadgeActive: {
+    backgroundColor: Colors.ink,
+    borderColor: Colors.ink,
+  },
+  orderNumberText: {
+    ...Typography.subtitle,
+    fontWeight: '800',
+    color: Colors.textSecondary,
+  },
+  stepHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 6,
+  },
+  stepCounterText: {
+    ...Typography.small,
+    color: Colors.textSecondary,
+    fontWeight: '700',
+  },
+  needHintBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.butterLight,
+    borderWidth: 1,
+    borderColor: Colors.butter,
+    marginTop: 4,
+  },
+  needHintText: {
+    ...Typography.caption,
+    color: Colors.butterDark,
+    fontWeight: '700',
   },
   fillInWrap: {
     marginBottom: 20,

@@ -33,23 +33,41 @@ export interface User {
 
 export type LearningLevel = 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
 
+export type BackendXpReason =
+  | 'ENROLLMENT'
+  | 'LESSON_COMPLETE'
+  | 'ONBOARDING_ASSESSMENT'
+  | 'PERFECT_ASSESSMENT'
+  | 'ASSIGNMENT_VERIFIED'
+  | 'LEVEL_CLEAR'
+  | 'ACHIEVEMENT'
+  | 'STREAK_7'
+  | 'STREAK_30'
+  | 'OTHER';
+
 export type XPRewardType =
+  | 'ENROLLMENT'
   | 'LESSON_COMPLETION'
   | 'ASSESSMENT_COMPLETION'
   | 'PERFECT_TEST_BONUS'
   | 'ASSIGNMENT_VERIFIED'
   | 'SUBJECT_LEVEL_COMPLETION'
   | 'ACHIEVEMENT_UNLOCK'
-  | 'STREAK_MILESTONE';
+  | 'STREAK_MILESTONE'
+  | 'OTHER';
 
 export interface XPTransaction {
   id: string;
   userId: string;
   type: XPRewardType;
+  reason?: BackendXpReason;
+  sourceId?: string | null;
   referenceKey: string;
   amount: number;
   description: string;
   createdAt: string;
+  day?: string;
+  time?: string;
 }
 
 export interface LearningActivitySession {
@@ -58,10 +76,17 @@ export interface LearningActivitySession {
   activityType: 'LESSON' | 'ASSESSMENT' | 'ACTIVITY';
   referenceId: string;
   subjectId?: SubjectId;
+  subject?: string | null;
+  lessonId?: string | null;
+  lessonTitle?: string | null;
   startedAt: string;
   endedAt: string;
+  activeSeconds?: number;
   durationSeconds: number;
   dateKey: string; // YYYY-MM-DD in student's configured local timezone
+  day?: string; // Separate YYYY-MM-DD calendar day field
+  startTime?: string; // HH:mm:ss local time
+  endTime?: string; // HH:mm:ss local time
   timezone: string;
 }
 
@@ -124,19 +149,20 @@ export interface TeacherProfile {
 
 export interface TeacherApplication {
   id: string;
-  applicantId: string;
-  applicantName: string;
-  applicantEmail: string;
+  userId?: string;
+  applicantId?: string;
+  fullName: string;
+  email: string;
   qualifications: string;
   experienceYears: number;
   subjects: SubjectId[];
-  specialization: string;
-  teachingStyle: string;
-  availabilityNotes: string;
+  coverNote?: string | null;
   status: TeacherApplicationStatus;
-  rejectionReason?: string;
+  rejectionReason?: string | null;
   submittedAt: string;
-  reviewedAt?: string;
+  createdAt?: string;
+  reviewedAt?: string | null;
+  updatedAt?: string;
 }
 
 // ----------------------------------------------------------------------------
@@ -181,6 +207,8 @@ export interface LearningPathNode {
   estimatedMinutes: number;
   difficulty: 'EASY' | 'MEDIUM' | 'CHALLENGING';
   lessonId: string;
+  isOptionalBonus?: boolean;
+  isArchived?: boolean;
 }
 
 export interface Lesson {
@@ -188,6 +216,7 @@ export interface Lesson {
   nodeId: string;
   subjectId: SubjectId;
   level: LearningLevel;
+  orderIndex?: number;
   title: string;
   topic: string;
   description: string;
@@ -195,6 +224,8 @@ export interface Lesson {
   difficulty: 'EASY' | 'MEDIUM' | 'CHALLENGING';
   estimatedMinutes: number;
   xpReward: number;
+  isActive?: boolean;
+  version?: number;
   activities: Activity[];
 }
 
@@ -213,6 +244,12 @@ export interface ActiveLessonProgress {
   updatedAt: string;
   openedAt?: string;
   completedAt?: string;
+  day?: string;
+  time?: string;
+  updatedDay?: string;
+  updatedTime?: string;
+  completedDay?: string;
+  completedTime?: string;
 }
 
 export type ActivityType =
@@ -235,7 +272,17 @@ export interface Activity {
   correctOptionId?: string;
   matchingPairs?: { left: string; right: string; id: string }[];
   orderItems?: { id: string; text: string; correctOrder: number }[];
-  fillInBlank?: { sentenceWithBlank: string; correctWord: string; options: string[] };
+  fillInBlank?: {
+    sentenceWithBlank: string;
+    correctWord: string;
+    options: string[];
+    optionItems?: { id: string; text: string }[];
+    acceptedAnswers?: string[];
+  };
+  optionOrder?: 'FIXED' | 'RANDOM';
+  orderIndex?: number;
+  isActive?: boolean;
+  version?: number;
   visualAsset?: string;
   hint: string;
   xpValue: number;
@@ -344,27 +391,37 @@ export interface TeacherSession {
   studentAvatar: string;
   subjectId: SubjectId;
   topic: string;
-  date: string; // e.g. "Tomorrow, 3:00 PM"
+  day?: string; // YYYY-MM-DD (Asia/Kolkata)
+  startTime?: string; // HH:mm:ss
+  endTime?: string; // HH:mm:ss
+  scheduledStart?: string;
+  scheduledEnd?: string;
+  date: string; // 24-hour display e.g. "Dec 31 • 14:00 - 14:30"
   rawDate: string; // ISO
   durationMinutes: number;
   status: SessionStatus;
   meetingRoomId: string;
-  notes?: string;
-  feedback?: TeacherFeedback;
+  meetingUrl?: string | null;
+  notes?: string | null;
+  feedback?: TeacherFeedback | null;
 }
 
 export interface TeacherFeedback {
   id: string;
-  sessionId: string;
-  studentId: string;
-  teacherId: string;
-  date: string;
-  understandingLevel: 'NEEDS_SUPPORT' | 'IMPROVING' | 'GOOD' | 'EXCELLENT';
-  difficultyPerceived: 'EASY' | 'MODERATE' | 'DIFFICULT';
-  studentVisibleNotes: string;
-  privateTeacherNotes: string;
-  recommendedPracticeSubject: SubjectId;
-  recommendedTopic: string;
+  bookingId: string;
+  sessionId?: string;
+  authorId: string;
+  studentId?: string;
+  teacherId?: string;
+  engagementScore: number;
+  rating: number;
+  summary: string;
+  strengths?: string | null;
+  nextSteps?: string | null;
+  recommendedTopic?: string | null;
+  day: string;
+  createdAt: string;
+  updatedAt?: string;
 }
 
 export type AssignmentStatus =
@@ -372,6 +429,7 @@ export type AssignmentStatus =
   | 'IN_PROGRESS'
   | 'SUBMITTED'
   | 'REVIEWED'
+  | 'VERIFIED'
   | 'COMPLETED'
   | 'REJECTED'
   | 'OVERDUE';
@@ -383,17 +441,31 @@ export interface StudentAssignment {
   studentId: string;
   studentName: string;
   subjectId: SubjectId;
+  level?: LearningLevel;
   title: string;
+  instructions: string;
   description: string;
   lessonId: string;
+  dueDay?: string | null;
   dueDate: string;
+  isOverdue?: boolean;
   status: AssignmentStatus;
-  submittedAt?: string;
+  submissionText?: string | null;
+  submissionUrl?: string | null;
+  createdDay?: string | null;
+  createdTime?: string | null;
+  submittedDay?: string | null;
+  submittedAt?: string | null;
+  reviewedDay?: string | null;
+  reviewedAt?: string | null;
   adminVerified?: boolean;
   verifiedAt?: string;
   verifiedBy?: string;
   xpReward: number;
-  teacherFeedbackNotes?: string;
+  feedback?: string | null;
+  rejectionReason?: string | null;
+  teacherFeedbackNotes?: string | null;
+  offlinePendingSync?: boolean;
 }
 
 // ----------------------------------------------------------------------------
@@ -404,24 +476,26 @@ export interface Message {
   id: string;
   conversationId: string;
   senderId: string;
-  senderName: string;
-  senderRole: UserRole;
-  recipientId: string;
-  text: string;
-  timestamp: string;
-  status: 'SENDING' | 'SENT' | 'FAILED' | 'READ';
+  senderName?: string;
+  senderRole?: UserRole;
+  body: string;
+  day: string; // YYYY-MM-DD (Asia/Kolkata)
+  createdTime: string; // HH:mm:ss (24-hour Asia/Kolkata)
+  createdAt: string;
+  readAt?: string | null;
+  status?: 'SENDING' | 'SENT' | 'FAILED' | 'READ';
 }
 
 export interface Conversation {
   id: string;
-  studentId: string;
-  studentName: string;
-  teacherId: string;
-  teacherName: string;
-  teacherAvatar: string;
-  lastMessageText: string;
-  lastMessageTimestamp: string;
+  participantId: string;
+  participantName: string | null;
+  participantRole: UserRole | null;
+  lastMessageBody: string | null;
+  lastMessageDay: string | null;
+  lastMessageTime: string | null;
   unreadCount: number;
+  updatedAt?: string;
 }
 
 export type NotificationCategory = 'ALL' | 'LEARNING' | 'TEACHERS' | 'ACHIEVEMENTS' | 'ACCOUNT';
@@ -435,7 +509,11 @@ export interface NotificationItem {
   message: string;
   timestamp: string;
   createdAt?: string;
+  day?: string;
+  time?: string;
   read: boolean;
+  readDay?: string;
+  readTime?: string;
   deepLinkRoute?: string;
   icon: string;
   color: string;

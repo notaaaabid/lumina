@@ -6,11 +6,12 @@ import {
   ScrollView,
   Pressable,
   RefreshControl,
+  Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, Radius, Typography, Shadows, Spacing } from '../../constants/theme';
+import { Colors, Radius, Typography, Shadows } from '../../constants/theme';
 import { Header } from '../../components/navigation/Header';
 import { Input } from '../../components/common/Input';
 import { FilterChips } from '../../components/navigation/FilterChips';
@@ -18,11 +19,15 @@ import { TeacherCard } from '../../components/teacher/TeacherCard';
 import { SessionCard } from '../../components/teacher/SessionCard';
 import { ConfirmationModal } from '../../components/common/ConfirmationModal';
 import { EmptyState } from '../../components/common/EmptyState';
-import { useAccessibility } from '../../context/AccessibilityContext';
+import { OfflineNoticeBar } from '../../components/common/OfflineNoticeBar';
+import { PrimaryButton } from '../../components/common/PrimaryButton';
+import { SecondaryButton } from '../../components/common/SecondaryButton';
 import { useToast } from '../../context/ToastContext';
+import { useIsOnline } from '../../hooks/useIsOnline';
 import {
   teacherService,
   TeacherListItem,
+  BookingSlotOption,
 } from '../../services/teachers/teacherService';
 import {
   sessionService,
@@ -30,8 +35,8 @@ import {
   isSessionCompleted,
   isSessionCancelled,
 } from '../../services/sessions/sessionService';
-import { useAuth } from '../../context/AuthContext';
 import { TeacherSession, SubjectId } from '../../types';
+import { formatCalendarDayLabel } from '../../utils/dateTime';
 
 type SessionSubTab = 'UPCOMING' | 'COMPLETED' | 'CANCELLED';
 
@@ -44,62 +49,108 @@ export default function StudentTeachersScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState<string>('all');
   const [teachers, setTeachers] = useState<TeacherListItem[]>([]);
+  const [teachersLoading, setTeachersLoading] = useState(true);
+  const [teachersError, setTeachersError] = useState<string | null>(null);
   const [sessions, setSessions] = useState<TeacherSession[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(true);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Cancellation modal state
+  // Cancellation & Reschedule modal state
   const [cancelModalVisible, setCancelModalVisible] = useState(false);
   const [sessionToCancel, setSessionToCancel] = useState<TeacherSession | null>(null);
+  const [rescheduleTarget, setRescheduleTarget] = useState<TeacherSession | null>(null);
+  const [rescheduleSlots, setRescheduleSlots] = useState<BookingSlotOption[]>([]);
+  const [rescheduleSlotsLoading, setRescheduleSlotsLoading] = useState(false);
+  const [rescheduleSlotsError, setRescheduleSlotsError] = useState<string | null>(null);
+  const [selectedRescheduleSlot, setSelectedRescheduleSlot] = useState<BookingSlotOption | null>(null);
+  const [rescheduling, setRescheduling] = useState(false);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
 
-  const { user } = useAuth();
-  const { settings } = useAccessibility();
+  const isOnline = useIsOnline();
   const { showSuccess, showInfo } = useToast();
 
   useEffect(() => {
-    if (tab === 'sessions') {
-      setActiveTab('SESSIONS');
-    } else if (tab === 'find') {
-      setActiveTab('FIND');
-    }
+    if (tab !== 'sessions' && tab !== 'find') return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      if (tab === 'sessions') setActiveTab('SESSIONS');
+      else if (tab === 'find') setActiveTab('FIND');
+    });
+    return () => {
+      active = false;
+    };
   }, [tab]);
 
   const filterOptions = [
     { id: 'all', label: 'All Specialists' },
     { id: 'math', label: '🔢 Math' },
-    { id: 'english', label: '📖 Literacy' },
+    { id: 'english', label: '📖 English' },
+    { id: 'general', label: '🌍 General Knowledge' },
     { id: 'lifeskills', label: '❤️ Life Skills' },
-    { id: 'today', label: '⚡ Available Today' },
   ];
 
   const loadData = useCallback(async () => {
     let subFilter: SubjectId | undefined = undefined;
-    let todayFilter = false;
-
     if (selectedFilter === 'math') subFilter = 'math';
     if (selectedFilter === 'english') subFilter = 'english';
+    if (selectedFilter === 'general') subFilter = 'general';
     if (selectedFilter === 'lifeskills') subFilter = 'lifeskills';
-    if (selectedFilter === 'today') todayFilter = true;
 
-    const [list, booked] = await Promise.all([
-      teacherService.getTeachers({
+    setTeachersError(null);
+    setSessionsError(null);
+
+    const [teacherRes, upcomingRes, pastRes] = await Promise.all([
+      teacherService.fetchTeachers({
         search: searchQuery,
         subject: subFilter,
-        availableTodayOnly: todayFilter,
-        activeOnly: true,
       }),
-      sessionService.getSessions(undefined, user?.id),
+      sessionService.fetchSessions('upcoming'),
+      sessionService.fetchSessions('past'),
     ]);
-    setTeachers(list);
-    setSessions(booked);
-  }, [searchQuery, selectedFilter, user?.id]);
+
+    setTeachers(teacherRes.items);
+    if (teacherRes.error && !teacherRes.offline) {
+      setTeachersError(teacherRes.error);
+    }
+    setTeachersLoading(false);
+
+    const mergedById = new Map<string, TeacherSession>();
+    for (const s of [...upcomingRes.items, ...pastRes.items]) {
+      mergedById.set(s.id, s);
+    }
+    setSessions(Array.from(mergedById.values()));
+    if ((upcomingRes.error && !upcomingRes.fromCache) || (pastRes.error && !pastRes.fromCache)) {
+      setSessionsError(upcomingRes.error || pastRes.error || 'Could not load sessions.');
+    }
+    setSessionsLoading(false);
+  }, [searchQuery, selectedFilter]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadData();
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadData, isOnline]);
+
+  useEffect(() => {
+    if (!isOnline) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) setSessionNotice(null);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isOnline]);
 
   useFocusEffect(
     useCallback(() => {
-      loadData();
+      void loadData();
     }, [loadData])
   );
 
@@ -121,16 +172,76 @@ export default function StudentTeachersScreen() {
   };
 
   const handleCancelPrompt = (session: TeacherSession) => {
+    if (!isOnline) {
+      setSessionNotice('Session actions need an internet connection. Connect to manage your sessions.');
+      return;
+    }
     setSessionToCancel(session);
     setCancelModalVisible(true);
   };
 
   const handleConfirmCancel = async () => {
     if (!sessionToCancel) return;
-    await sessionService.cancelSession(sessionToCancel.id);
+    const res = await sessionService.cancelSession(sessionToCancel.id);
     setCancelModalVisible(false);
     setSessionToCancel(null);
+    if (!res.success) {
+      setSessionNotice(
+        res.error || 'Session actions need an internet connection. Connect to manage your sessions.'
+      );
+      return;
+    }
     showInfo('Session Cancelled', 'Your time slot was freed up without any penalty.');
+    await loadData();
+  };
+
+  const loadSlotsForReschedule = useCallback(async (teacherId: string) => {
+    setRescheduleSlotsLoading(true);
+    setRescheduleSlotsError(null);
+    const avail = await teacherService.getTeacherSlots(teacherId);
+    setRescheduleSlots(avail.slots);
+    setSelectedRescheduleSlot(avail.slots[0] || null);
+    if (avail.error) {
+      setRescheduleSlotsError(avail.error);
+    }
+    setRescheduleSlotsLoading(false);
+  }, []);
+
+  const handleReschedulePrompt = (session: TeacherSession) => {
+    if (!isOnline) {
+      setSessionNotice('Session actions need an internet connection. Connect to manage your sessions.');
+      return;
+    }
+    setRescheduleTarget(session);
+    setRescheduleSlots([]);
+    setSelectedRescheduleSlot(null);
+    void loadSlotsForReschedule(session.teacherId);
+  };
+
+  const handleConfirmReschedule = async () => {
+    if (!rescheduleTarget || !selectedRescheduleSlot || !isOnline) return;
+    setRescheduling(true);
+    const res = await sessionService.rescheduleSession(rescheduleTarget.id, {
+      day: selectedRescheduleSlot.day,
+      startTime: selectedRescheduleSlot.startTime,
+      endTime: selectedRescheduleSlot.endTime,
+    });
+    setRescheduling(false);
+    if (!res.success) {
+      const msg =
+        res.error || 'Rescheduling needs an internet connection. Connect to continue.';
+      setSessionNotice(msg);
+      if (res.slotConflict) {
+        setRescheduleSlotsError(msg);
+        await loadSlotsForReschedule(rescheduleTarget.teacherId);
+      } else {
+        setRescheduleTarget(null);
+      }
+      return;
+    }
+    const newDisplay = `${formatCalendarDayLabel(selectedRescheduleSlot.day)} • ${selectedRescheduleSlot.time} IST`;
+    setRescheduleTarget(null);
+    showSuccess('Session Rescheduled', `Moved to ${newDisplay}.`);
     await loadData();
   };
 
@@ -190,21 +301,47 @@ export default function StudentTeachersScreen() {
             style={{ paddingHorizontal: 0, marginBottom: 16 }}
           />
 
-          {teachers.length === 0 ? (
+          {!isOnline ? (
+            <OfflineNoticeBar
+              message="Booking and live teacher availability need an internet connection. Connect to book your session."
+              style={{ marginBottom: 14 }}
+            />
+          ) : null}
+
+          {teachersLoading ? (
+            <EmptyState
+              title="Loading teachers..."
+              message="Fetching active educators and availability."
+            />
+          ) : teachersError ? (
+            <EmptyState
+              title="Could not load teachers"
+              message={teachersError}
+              actionTitle="Try Again"
+              onAction={() => {
+                setTeachersLoading(true);
+                void loadData();
+              }}
+            />
+          ) : teachers.length === 0 ? (
             <EmptyState
               title={
-                searchQuery || selectedFilter !== 'all'
-                  ? 'No active teachers matched'
-                  : 'No active teachers available'
+                !isOnline
+                  ? 'Teacher discovery is offline'
+                  : searchQuery || selectedFilter !== 'all'
+                    ? 'No active teachers matched'
+                    : 'No active teachers available'
               }
               message={
-                searchQuery || selectedFilter !== 'all'
-                  ? 'Try clearing your filters or searching for general subjects.'
-                  : 'Active teachers will appear here once they become available.'
+                !isOnline
+                  ? 'Connect to the internet to browse active teachers and check live slots.'
+                  : searchQuery || selectedFilter !== 'all'
+                    ? 'Try clearing your filters or searching for general subjects.'
+                    : 'Active teachers will appear here once they become available.'
               }
-              actionTitle={searchQuery || selectedFilter !== 'all' ? 'Reset Filters' : undefined}
+              actionTitle={isOnline && (searchQuery || selectedFilter !== 'all') ? 'Reset Filters' : undefined}
               onAction={
-                searchQuery || selectedFilter !== 'all'
+                isOnline && (searchQuery || selectedFilter !== 'all')
                   ? () => {
                       setSearchQuery('');
                       setSelectedFilter('all');
@@ -217,6 +354,7 @@ export default function StudentTeachersScreen() {
               <TeacherCard
                 key={t.id}
                 teacher={t}
+                bookDisabled={!isOnline}
                 onBook={() => handleBook(t)}
                 onPressProfile={() => handleOpenProfile(t)}
               />
@@ -238,6 +376,8 @@ export default function StudentTeachersScreen() {
             ? completedList
             : cancelledList;
 
+        const nextReminderSession = upcomingList[0] || null;
+
         return (
           <ScrollView
             contentContainerStyle={styles.scrollContent}
@@ -246,6 +386,39 @@ export default function StudentTeachersScreen() {
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />
             }
           >
+            {!isOnline ? (
+              <View style={styles.sessionsOfflineHeader}>
+                <View style={styles.offlineBadgePill}>
+                  <Ionicons name="cloud-offline-outline" size={12} color={Colors.textSecondary} />
+                  <Text style={styles.offlineBadgeText}>Offline</Text>
+                </View>
+                <OfflineNoticeBar
+                  message="Cancelling, rescheduling, and joining video calls need an internet connection."
+                  style={{ flex: 1 }}
+                />
+              </View>
+            ) : sessionNotice ? (
+              <OfflineNoticeBar message={sessionNotice} style={{ marginBottom: 14 }} />
+            ) : null}
+
+            {/* Local Upcoming Session Reminder (works offline from cached sessions) */}
+            {nextReminderSession ? (
+              <View style={styles.reminderCard}>
+                <Ionicons
+                  name="notifications-outline"
+                  size={18}
+                  color={Colors.lavenderDark}
+                  style={{ marginRight: 10 }}
+                />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.reminderLabel}>UPCOMING SESSION REMINDER</Text>
+                  <Text style={styles.reminderText}>
+                    {nextReminderSession.teacherName} • {nextReminderSession.date}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
+
             {/* Three Subsections Segmented Control */}
             <View style={styles.subTabRow}>
               {(
@@ -279,7 +452,22 @@ export default function StudentTeachersScreen() {
               })}
             </View>
 
-            {displayedSessions.length === 0 ? (
+            {sessionsLoading ? (
+              <EmptyState
+                title="Loading sessions..."
+                message="Checking your upcoming and past consultations."
+              />
+            ) : sessionsError ? (
+              <EmptyState
+                title="Could not load sessions"
+                message={sessionsError}
+                actionTitle="Try Again"
+                onAction={() => {
+                  setSessionsLoading(true);
+                  void loadData();
+                }}
+              />
+            ) : displayedSessions.length === 0 ? (
               sessionSubTab === 'UPCOMING' ? (
                 <EmptyState
                   title="No upcoming sessions"
@@ -303,7 +491,13 @@ export default function StudentTeachersScreen() {
                 <SessionCard
                   key={sess.id}
                   session={sess}
-                  onJoin={() => router.push(`/(student)/sessions/call/${sess.id}` as any)}
+                  offlineDisabled={!isOnline}
+                  onViewDetails={() => router.push(`/(student)/sessions/${sess.id}` as any)}
+                  onReschedule={
+                    isSessionUpcomingConfirmed(sess.status)
+                      ? () => handleReschedulePrompt(sess)
+                      : undefined
+                  }
                   onCancel={
                     isSessionUpcomingConfirmed(sess.status)
                       ? () => handleCancelPrompt(sess)
@@ -316,6 +510,78 @@ export default function StudentTeachersScreen() {
           </ScrollView>
         );
       })()}
+
+      {/* Reschedule Modal */}
+      {rescheduleTarget ? (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          onRequestClose={() => setRescheduleTarget(null)}
+        >
+          <View style={styles.modalBackdrop}>
+            <View style={styles.modalCard}>
+              <Text style={styles.modalTitle}>Reschedule Session</Text>
+              <Text style={styles.modalSub}>
+                Choose a new 24-hour IST slot with {rescheduleTarget.teacherName}.
+              </Text>
+              {rescheduleSlotsLoading ? (
+                <Text style={{ ...Typography.caption, color: Colors.textSecondary, marginBottom: 14 }}>
+                  Loading available time slots...
+                </Text>
+              ) : rescheduleSlotsError ? (
+                <OfflineNoticeBar message={rescheduleSlotsError} style={{ marginBottom: 12 }} />
+              ) : null}
+
+              {!rescheduleSlotsLoading && rescheduleSlots.length === 0 ? (
+                <Text style={{ ...Typography.caption, color: Colors.textSecondary, marginBottom: 16 }}>
+                  No other open slots are currently available for this teacher.
+                </Text>
+              ) : (
+                <ScrollView style={{ maxHeight: 240, marginBottom: 16 }} showsVerticalScrollIndicator={false}>
+                  <View style={{ gap: 8 }}>
+                    {rescheduleSlots.slice(0, 12).map((slot) => {
+                      const active = selectedRescheduleSlot?.id === slot.id;
+                      const label = `${formatCalendarDayLabel(slot.day)} • ${slot.time} IST`;
+                      return (
+                        <Pressable
+                          key={slot.id}
+                          onPress={() => setSelectedRescheduleSlot(slot)}
+                          style={[styles.slotChoice, active && styles.slotChoiceActive]}
+                        >
+                          <Text style={[styles.slotChoiceText, active && { fontWeight: '800' }]}>
+                            {label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
+              )}
+
+              {!isOnline ? (
+                <OfflineNoticeBar
+                  message="Rescheduling needs an internet connection. Connect to continue."
+                  style={{ marginBottom: 12 }}
+                />
+              ) : null}
+              <PrimaryButton
+                title="CONFIRM NEW TIME"
+                onPress={handleConfirmReschedule}
+                loading={rescheduling}
+                disabled={!isOnline || rescheduling || !selectedRescheduleSlot}
+                size="medium"
+              />
+              <SecondaryButton
+                title="Keep Current Time"
+                onPress={() => setRescheduleTarget(null)}
+                size="small"
+                style={{ marginTop: 8 }}
+              />
+            </View>
+          </View>
+        </Modal>
+      ) : null}
 
       {/* Cancel Confirmation Modal */}
       {sessionToCancel && (
@@ -404,5 +670,92 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 16,
     paddingBottom: 40,
+  },
+  sessionsOfflineHeader: {
+    gap: 8,
+    marginBottom: 14,
+  },
+  offlineBadgePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  offlineBadgeText: {
+    ...Typography.small,
+    fontSize: 11,
+    fontWeight: '700',
+    color: Colors.textSecondary,
+  },
+  reminderCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.lavenderSoft,
+    borderWidth: 1,
+    borderColor: Colors.lavender,
+    borderRadius: Radius.xl,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 14,
+  },
+  reminderLabel: {
+    ...Typography.small,
+    fontSize: 10,
+    fontWeight: '800',
+    color: Colors.lavenderDark,
+  },
+  reminderText: {
+    ...Typography.caption,
+    fontWeight: '700',
+    color: Colors.ink,
+    marginTop: 2,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(20, 20, 24, 0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 380,
+    backgroundColor: '#FFFFFF',
+    borderRadius: Radius.xxl,
+    padding: 20,
+    ...Shadows.medium,
+  },
+  modalTitle: {
+    ...Typography.title,
+    color: Colors.ink,
+    marginBottom: 4,
+  },
+  modalSub: {
+    ...Typography.caption,
+    color: Colors.textSecondary,
+    marginBottom: 14,
+  },
+  slotChoice: {
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: Radius.xl,
+    borderWidth: 1.5,
+    borderColor: Colors.border,
+    backgroundColor: '#FFFFFF',
+  },
+  slotChoiceActive: {
+    borderColor: Colors.ink,
+    borderWidth: 2,
+    backgroundColor: Colors.lavenderSoft,
+  },
+  slotChoiceText: {
+    ...Typography.body,
+    color: Colors.ink,
   },
 });

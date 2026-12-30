@@ -5,7 +5,7 @@ import { router } from 'expo-router';
 import { Colors, Radius, Typography, Shadows } from '../../constants/theme';
 import { useAccessibility } from '../../context/AccessibilityContext';
 import { useNotifications } from '../../context/NotificationContext';
-import { useOffline } from '../../context/OfflineContext';
+import { useIsOnline } from '../../hooks/useIsOnline';
 
 export interface HeaderProps {
   title: string;
@@ -30,7 +30,7 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const { settings } = useAccessibility();
   const { unreadCount } = useNotifications();
-  const { status: offlineStatus } = useOffline();
+  const isOnline = useIsOnline();
 
   const handleBack = () => {
     if (onBack) {
@@ -49,18 +49,18 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <View style={[styles.wrapper, { backgroundColor: bgColor }, style]}>
-      {/* Offline Alert Ribbon */}
-      {offlineStatus.isOffline ? (
+      {/* Calm Offline Notice */}
+      {!isOnline ? (
         <View style={styles.offlineRibbon}>
-          <Ionicons name="cloud-offline" size={14} color="#FFFFFF" style={{ marginRight: 6 }} />
+          <Ionicons
+            name="cloud-offline-outline"
+            size={14}
+            color={Colors.textSecondary}
+            style={{ marginRight: 6 }}
+          />
           <Text style={styles.offlineText}>
-            You're learning offline • Progress is saved safely
+            You&apos;re offline. Your progress is saved and will sync when you&apos;re back online.
           </Text>
-        </View>
-      ) : offlineStatus.isSyncing ? (
-        <View style={[styles.offlineRibbon, { backgroundColor: Colors.lavenderDark }]}>
-          <Ionicons name="sync" size={14} color="#FFFFFF" style={{ marginRight: 6 }} />
-          <Text style={styles.offlineText}>Syncing your progress with Lumina...</Text>
         </View>
       ) : null}
 
@@ -133,14 +133,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: Colors.inkSoft,
+    backgroundColor: Colors.surfaceMuted,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
     paddingVertical: 6,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
   },
   offlineText: {
     ...Typography.small,
-    color: '#FFFFFF',
-    fontWeight: '700',
+    color: Colors.textSecondary,
+    fontWeight: '600',
+    flexShrink: 1,
   },
   headerRow: {
     flexDirection: 'row',

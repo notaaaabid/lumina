@@ -9,20 +9,21 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, Radius, Typography, Shadows, Spacing } from '../../constants/theme';
+import { Colors, Radius, Typography, Shadows } from '../../constants/theme';
 import { Header } from '../../components/navigation/Header';
 import { Input } from '../../components/common/Input';
 import { PrimaryButton } from '../../components/common/PrimaryButton';
 import { SecondaryButton } from '../../components/common/SecondaryButton';
 import { useAuth } from '../../context/AuthContext';
-import { useAccessibility } from '../../context/AccessibilityContext';
 import { useToast } from '../../context/ToastContext';
-import { SubjectId, TeacherAvailability } from '../../types';
+import { useIsOnline } from '../../hooks/useIsOnline';
+import { teacherService } from '../../services/teachers/teacherService';
+import { SubjectId } from '../../types';
 
 export default function TeacherOnboardingScreen() {
   const { user, completeTeacherOnboarding } = useAuth();
-  const { settings } = useAccessibility();
   const { showSuccess, showError } = useToast();
+  const isOnline = useIsOnline();
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [loading, setLoading] = useState(false);
@@ -43,7 +44,7 @@ export default function TeacherOnboardingScreen() {
   // Step 3: Availability & Sensory Preferences
   const [selectedDays, setSelectedDays] = useState<string[]>(['Monday', 'Wednesday', 'Friday']);
   const [sessionDuration, setSessionDuration] = useState<30 | 45>(45);
-  const [bufferMinutes, setBufferMinutes] = useState(15);
+  const bufferMinutes = 15;
   const [maxStudents, setMaxStudents] = useState('4');
 
   const toggleSubject = (s: SubjectId) => {
@@ -67,9 +68,13 @@ export default function TeacherOnboardingScreen() {
   };
 
   const handleFinishOnboarding = async () => {
+    if (!isOnline) {
+      showError('Saving teacher onboarding requires an internet connection.');
+      return;
+    }
     setLoading(true);
     try {
-      const dayMap: Record<string, 0 | 1 | 2 | 3 | 4 | 5 | 6> = {
+      const dayMap: Record<string, number> = {
         Sunday: 0,
         Monday: 1,
         Tuesday: 2,
@@ -79,39 +84,30 @@ export default function TeacherOnboardingScreen() {
         Saturday: 6,
       };
 
-      const availability: TeacherAvailability[] = selectedDays.map((d) => ({
-        dayOfWeek: dayMap[d] ?? 1,
-        dayName: d,
-        slots: [
-          { id: `${d.toLowerCase()}_1`, startTime: '10:00 AM', endTime: '10:45 AM', isBooked: false },
-          { id: `${d.toLowerCase()}_2`, startTime: '02:00 PM', endTime: '02:45 PM', isBooked: false },
-          { id: `${d.toLowerCase()}_3`, startTime: '04:00 PM', endTime: '04:45 PM', isBooked: false },
-        ],
+      const backendSlots = selectedDays.map((d) => ({
+        weekday: dayMap[d] ?? 1,
+        startTime: '10:00',
+        endTime: '16:00',
+        slotMinutes: sessionDuration,
+        isActive: true,
       }));
 
-      await completeTeacherOnboarding({
-        title: title.trim(),
+      const savedProfile = await teacherService.completeTeacherOnboarding(user?.id || '', {
         bio: bio.trim(),
-        specialization: specialization.trim(),
-        experienceYears: parseInt(experienceYears, 10) || 5,
-        teachingStyle: teachingStyle.trim(),
-        subjects: selectedSubjects,
-        hourlyRate: parseInt(hourlyRate, 10) || 45,
-        availability,
-        sessionPreferences: {
-          videoEnabled: true,
-          preferredDurationMinutes: sessionDuration,
-          bufferMinutes,
-          maxStudentsPerDay: parseInt(maxStudents, 10) || 4,
-        },
+        specializations: selectedSubjects,
+        qualifications: title.trim() || specialization.trim(),
+        experienceYears: Math.max(0, parseInt(experienceYears, 10) || 0),
+        slots: backendSlots,
       });
+
+      await completeTeacherOnboarding(savedProfile);
 
       setLoading(false);
       showSuccess('Teacher Profile Ready! 👩‍🏫', 'Welcome to your Lumina Teacher Experience.');
       router.replace('/(teacher)/dashboard');
-    } catch {
+    } catch (e: any) {
       setLoading(false);
-      showError('Could not finalize onboarding. Please check your inputs.');
+      showError(e?.message || 'Could not finalize onboarding. Please check your inputs.');
     }
   };
 

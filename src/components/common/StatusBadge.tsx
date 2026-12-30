@@ -11,6 +11,7 @@ export interface StatusBadgeProps {
     | 'DRAFT'
     | 'ACTIVE'
     | 'COMPLETED'
+    | 'VERIFIED'
     | 'IN_PROGRESS'
     | 'ASSIGNED'
     | 'SUBMITTED'
@@ -28,6 +29,7 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status, customLabel, s
       case 'APPROVED':
       case 'ACTIVE':
       case 'COMPLETED':
+      case 'VERIFIED':
       case 'REVIEWED':
       case 'EXCELLENT':
         return {
@@ -35,7 +37,13 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status, customLabel, s
           border: Colors.mint,
           text: Colors.mintDark,
           icon: 'checkmark-circle' as const,
-          label: customLabel || (status === 'REVIEWED' ? 'Reviewed' : 'Completed'),
+          label:
+            customLabel ||
+            (status === 'REVIEWED'
+              ? 'Reviewed'
+              : status === 'VERIFIED'
+                ? 'Verified'
+                : 'Completed'),
         };
       case 'PENDING':
       case 'IN_PROGRESS':

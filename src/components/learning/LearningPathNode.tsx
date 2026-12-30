@@ -98,6 +98,15 @@ export const LearningPathNode: React.FC<LearningPathNodeProps> = ({
         >
           <View style={styles.cardHeader}>
             <Text style={styles.unitText}>LESSON {node.order}</Text>
+            {node.isArchived ? (
+              <View style={[styles.statusPill, { backgroundColor: Colors.surfaceMuted, marginRight: 6 }]}>
+                <Text style={[styles.statusText, { color: Colors.textSecondary }]}>ARCHIVED</Text>
+              </View>
+            ) : node.isOptionalBonus ? (
+              <View style={[styles.statusPill, { backgroundColor: Colors.butterLight, marginRight: 6 }]}>
+                <Text style={[styles.statusText, { color: Colors.butterDark }]}>BONUS</Text>
+              </View>
+            ) : null}
             {isCompleted ? (
               <View style={styles.starsRow}>
                 {[1, 2, 3].map((star) => (

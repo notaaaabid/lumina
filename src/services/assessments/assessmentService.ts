@@ -10,10 +10,11 @@ import {
   SubjectId,
 } from '../../types';
 import { getItem, setItem, StorageKeys } from '../../lib/storage';
-import { request } from '../../lib/apiClient';
 import { authService } from '../auth/authService';
 import { xpService } from '../rewards/xpService';
 import { learningService } from '../learning/learningService';
+import { syncEngine } from '../sync/syncEngine';
+import { formatIsoWithOffset } from '../../utils/dateTime';
 
 // Mixed 12-question onboarding assessment (3 progressive items per subject: Math, English, General Knowledge, Life Skills)
 export const INITIAL_ASSESSMENT_QUESTIONS: AssessmentQuestion[] = [
@@ -198,6 +199,16 @@ export interface OnboardingAssessmentRecord {
   onboardingAssessmentCompleted: boolean;
 }
 
+interface SubmitOnboardingAssessmentPayload {
+  recommendedLevel: LearningLevel;
+  scorePercent?: number;
+  answers: {
+    responses: Record<string, string>;
+    subjectBreakdown: Record<SubjectId, number>;
+    subjectLevels: Record<SubjectId, LearningLevel>;
+  };
+}
+
 const SUBJECT_NAMES: Record<SubjectId, string> = {
   math: 'Mathematics',
   english: 'English',
@@ -265,7 +276,7 @@ class AssessmentService {
       .map((id) => `${SUBJECT_NAMES[id]} foundation practice`);
 
     return {
-      completedAt: new Date().toISOString(),
+      completedAt: formatIsoWithOffset(new Date(), authService.getCurrentSession()?.studentProfile?.timezone),
       overallScore,
       subjectBreakdown: breakdown,
       subjectLevels,
@@ -287,85 +298,95 @@ class AssessmentService {
     userId: string | undefined,
     answers: Record<string, string>
   ): Promise<AssessmentResult> {
-    const result = await this.calculateResults(answers);
-
-    if (userId) {
-      const record: OnboardingAssessmentRecord = {
-        userId,
-        answers,
-        result,
-        subjectLevels: result.subjectLevels,
-        onboardingAssessmentCompleted: true,
-      };
-
-      const token = authService.getCurrentSession()?.token;
-      await request('/assessments/onboarding', {
-        method: 'POST',
-        body: record,
-        token,
-        timeoutMs: 2500,
-      });
-
-      const store = await getItem<Record<string, OnboardingAssessmentRecord>>(
-        StorageKeys.ONBOARDING_ASSESSMENT,
-        {}
-      );
-      await setItem(StorageKeys.ONBOARDING_ASSESSMENT, {
-        ...(store && typeof store === 'object' ? store : {}),
-        [userId]: record,
-      });
-
-      await authService.updateStudentProfile({
-        learningLevel: result.recommendedLevel,
-        unlockedLevels: [result.recommendedLevel],
-        completedLevels: [],
-        learningJourneyCompleted: false,
-        subjectLevels: result.subjectLevels,
-        onboardingAssessmentCompleted: true,
-        onboardingAssessmentResult: result,
-      });
-
-      // Award 50 XP once for eligible completed assessment
-      await xpService.awardReward({
-        userId,
-        type: 'ASSESSMENT_COMPLETION',
-        referenceKey: 'assessment:onboarding',
-        description: 'Completed onboarding learning level assessment',
-        countsForStreak: true,
-        incrementAssessments: 1,
-        incrementEligibleActivities: 1,
-      });
-
-      // Award +20 XP perfect score bonus once when saved score confirms 100%
-      if (result.overallScore === 100) {
-        await xpService.awardReward({
-          userId,
-          type: 'PERFECT_TEST_BONUS',
-          referenceKey: 'assessment_perfect:onboarding',
-          description: 'Perfect score bonus on onboarding assessment',
-          incrementPerfectScores: 1,
-        });
-      }
-
-      await learningService.syncAndEvaluateAchievements(userId);
+    const calculated = await this.calculateResults(answers);
+    const activeUserId = userId || authService.getCurrentUser()?.id;
+    if (!activeUserId) {
+      return calculated;
     }
 
-    return result;
+    const record: OnboardingAssessmentRecord = {
+      userId: activeUserId,
+      answers,
+      result: calculated,
+      subjectLevels: calculated.subjectLevels,
+      onboardingAssessmentCompleted: true,
+    };
+
+    const store = await getItem<Record<string, OnboardingAssessmentRecord>>(
+      StorageKeys.ONBOARDING_ASSESSMENT,
+      {}
+    );
+    await setItem(StorageKeys.ONBOARDING_ASSESSMENT, {
+      ...(store && typeof store === 'object' ? store : {}),
+      [activeUserId]: record,
+    });
+
+    await authService.updateStudentProfile(
+      {
+        learningLevel: calculated.recommendedLevel,
+        unlockedLevels: [calculated.recommendedLevel],
+        completedLevels: [],
+        learningJourneyCompleted: false,
+        subjectLevels: calculated.subjectLevels,
+        onboardingAssessmentCompleted: true,
+        onboardingAssessmentResult: calculated,
+      },
+      { skipSyncEnqueue: true }
+    );
+
+    // Local XP award without enqueueing duplicate /xp/award (POST /assessments/onboarding awards XP on backend)
+    await xpService.awardReward({
+      userId: activeUserId,
+      type: 'ASSESSMENT_COMPLETION',
+      referenceKey: 'assessment:onboarding',
+      sourceId: 'onboarding',
+      description: 'Completed onboarding learning level assessment',
+      countsForStreak: true,
+      incrementAssessments: 1,
+      incrementEligibleActivities: 1,
+      skipQueue: true,
+    });
+
+    if (calculated.overallScore === 100) {
+      await xpService.awardReward({
+        userId: activeUserId,
+        type: 'PERFECT_TEST_BONUS',
+        referenceKey: 'assessment_perfect:onboarding',
+        sourceId: 'onboarding',
+        description: 'Perfect score bonus on onboarding assessment',
+        incrementPerfectScores: 1,
+      });
+    }
+
+    await learningService.syncAndEvaluateAchievements(activeUserId);
+
+    const payload: SubmitOnboardingAssessmentPayload = {
+      recommendedLevel: calculated.recommendedLevel,
+      scorePercent: calculated.overallScore,
+      answers: {
+        responses: answers,
+        subjectBreakdown: calculated.subjectBreakdown,
+        subjectLevels: calculated.subjectLevels,
+      },
+    };
+
+    void syncEngine.enqueueAndSchedule(activeUserId, {
+      type: 'ASSESSMENT_ONBOARDING',
+      idempotencyKey: `assessment:onboarding:${activeUserId}`,
+      payload: {
+        ...(payload as unknown as Record<string, unknown>),
+        completedAt: calculated.completedAt,
+      },
+      clientTime: calculated.completedAt,
+    });
+
+    return calculated;
   }
 
   async getSavedOnboardingAssessment(
     userId?: string
   ): Promise<OnboardingAssessmentRecord | null> {
     if (!userId) return null;
-    const token = authService.getCurrentSession()?.token;
-
-    const apiRes = await request<OnboardingAssessmentRecord>(
-      `/assessments/onboarding?userId=${encodeURIComponent(userId)}`,
-      { method: 'GET', token, timeoutMs: 2500 }
-    );
-    if (!apiRes.error && apiRes.data && apiRes.data.onboardingAssessmentCompleted) {
-      return apiRes.data;
-    }
 
     const store = await getItem<Record<string, OnboardingAssessmentRecord>>(
       StorageKeys.ONBOARDING_ASSESSMENT,

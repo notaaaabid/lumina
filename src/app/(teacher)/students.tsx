@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -7,44 +7,51 @@ import {
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, Radius, Typography, Shadows, Spacing } from '../../constants/theme';
+import { Colors, Radius, Typography } from '../../constants/theme';
 import { Header } from '../../components/navigation/Header';
 import { Input } from '../../components/common/Input';
 import { FilterChips } from '../../components/navigation/FilterChips';
 import { StudentCard } from '../../components/teacher/StudentCard';
 import { EmptyState } from '../../components/common/EmptyState';
-import { useAuth } from '../../context/AuthContext';
-import { useAccessibility } from '../../context/AccessibilityContext';
-import { teacherService, AuthorizedStudent } from '../../services/teachers/teacherService';
+import { OfflineNoticeBar } from '../../components/common/OfflineNoticeBar';
+import { useIsOnline } from '../../hooks/useIsOnline';
+import { teacherService, TeacherStudentListItem } from '../../services/teachers/teacherService';
+import { LearningLevel } from '../../types';
 
 export default function TeacherStudentsScreen() {
-  const { user } = useAuth();
-  const { settings } = useAccessibility();
+  const isOnline = useIsOnline();
 
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState('all');
-  const [students, setStudents] = useState<AuthorizedStudent[]>([]);
+  const [filter, setFilter] = useState<'ALL' | LearningLevel>('ALL');
+  const [students, setStudents] = useState<TeacherStudentListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const teacherId = user?.id || 'usr_teacher_sarah_01';
-
-  const loadStudents = async () => {
+  const loadStudents = useCallback(async () => {
+    if (!isOnline) {
+      setLoading(false);
+      return;
+    }
+    setErrorMsg(null);
     try {
-      const roster = await teacherService.getAuthorizedStudents(teacherId);
+      const roster = await teacherService.getMyStudents();
       setStudents(roster);
-    } catch {
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not load student roster.');
       setStudents([]);
     } finally {
       setLoading(false);
     }
-  };
+  }, [isOnline]);
 
-  useEffect(() => {
-    loadStudents();
-  }, [teacherId]);
+  useFocusEffect(
+    useCallback(() => {
+      void loadStudents();
+    }, [loadStudents])
+  );
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -53,23 +60,16 @@ export default function TeacherStudentsScreen() {
   };
 
   const filterOptions = [
-    { id: 'all', label: `All Authorized (${students.length})` },
-    { id: 'math', label: 'Math Focus' },
-    { id: 'literacy', label: 'Literacy Focus' },
+    { id: 'ALL', label: `All (${students.length})` },
+    { id: 'BEGINNER', label: 'Beginner' },
+    { id: 'INTERMEDIATE', label: 'Intermediate' },
+    { id: 'ADVANCED', label: 'Advanced' },
   ];
 
   const filteredStudents = students.filter((s) => {
     const matchesSearch = s.name.toLowerCase().includes(search.toLowerCase());
     if (!matchesSearch) return false;
-    if (filter === 'math') {
-      return s.supportArea.toLowerCase().includes('math');
-    }
-    if (filter === 'literacy') {
-      return (
-        s.supportArea.toLowerCase().includes('literacy') ||
-        s.supportArea.toLowerCase().includes('vocabulary')
-      );
-    }
+    if (filter !== 'ALL' && s.learningLevel !== filter) return false;
     return true;
   });
 
@@ -77,7 +77,7 @@ export default function TeacherStudentsScreen() {
     <SafeAreaView style={styles.container} edges={['top']}>
       <Header
         title="Student Roster"
-        subtitle="Authorized learners under your educational guidance"
+        subtitle="Students connected via sessions or assignments"
       />
 
       <ScrollView
@@ -87,19 +87,25 @@ export default function TeacherStudentsScreen() {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />
         }
       >
-        {/* Authorization Security Banner */}
         <View style={styles.securityBanner}>
           <Ionicons name="shield-checkmark" size={20} color={Colors.mintDark} style={{ marginRight: 10 }} />
           <View style={{ flex: 1 }}>
-            <Text style={styles.securityTitle}>Enforced Authorization</Text>
+            <Text style={styles.securityTitle}>Active Educational Relationships</Text>
             <Text style={styles.securityDesc}>
-              Only learners with verified guardian consent and active educational relationships are accessible.
+              Students appear here once they have a session booking or assignment with you.
             </Text>
           </View>
         </View>
 
+        {!isOnline ? (
+          <OfflineNoticeBar
+            message="Viewing your student roster needs an internet connection. Connect to continue."
+            style={{ marginBottom: 14 }}
+          />
+        ) : null}
+
         <Input
-          placeholder="Search authorized learners by name..."
+          placeholder="Search students by name..."
           leadingIcon="search-outline"
           value={search}
           onChangeText={setSearch}
@@ -108,17 +114,39 @@ export default function TeacherStudentsScreen() {
         <FilterChips
           options={filterOptions}
           selectedId={filter}
-          onSelect={setFilter}
+          onSelect={(val) => setFilter(val as 'ALL' | LearningLevel)}
           style={{ paddingHorizontal: 0, marginBottom: 16 }}
         />
 
-        {filteredStudents.length === 0 ? (
+        {errorMsg ? (
           <EmptyState
-            title={loading ? 'Loading roster...' : 'No authorized learners found'}
+            title="Could not load students"
+            message={errorMsg}
+            actionTitle="Try Again"
+            onAction={() => {
+              setLoading(true);
+              void loadStudents();
+            }}
+          />
+        ) : filteredStudents.length === 0 ? (
+          <EmptyState
+            title={
+              !isOnline
+                ? 'Student roster is offline'
+                : loading
+                  ? 'Loading students...'
+                  : students.length === 0
+                    ? 'No students yet'
+                    : 'No students matched'
+            }
             message={
-              loading
-                ? 'Retrieving authorized records from backend...'
-                : 'Check your search query or verify your educational matches.'
+              !isOnline
+                ? 'Connect to the internet to view your assigned students.'
+                : loading
+                  ? 'Retrieving student progress records...'
+                  : students.length === 0
+                    ? 'Students will appear here once they book a session with you.'
+                    : 'Try clearing your search or level filter.'
             }
           />
         ) : (
@@ -127,14 +155,15 @@ export default function TeacherStudentsScreen() {
               key={st.id}
               id={st.id}
               name={st.name}
-              avatar={st.avatar}
-              level={st.level}
-              streak={st.streak}
-              totalXP={st.totalXP}
-              recentTopic={st.recentTopic}
-              supportArea={st.supportArea}
+              level={st.learningLevel}
+              totalXP={st.totalXp}
+              completedLessonsCount={st.completedLessonsCount}
+              upcomingBookingsCount={st.upcomingBookingsCount}
+              pendingAssignmentsCount={st.pendingAssignmentsCount}
               onViewProgress={() => router.push(`/(teacher)/students/${st.id}` as any)}
-              onAssignLearning={() => router.push(`/(teacher)/assignments/create?studentId=${st.id}` as any)}
+              onAssignLearning={() =>
+                router.push(`/(teacher)/assignments/create?studentId=${st.id}` as any)
+              }
             />
           ))
         )}

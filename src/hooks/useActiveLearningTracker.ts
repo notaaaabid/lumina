@@ -10,6 +10,8 @@ interface UseActiveLearningTrackerParams {
   activityType: LearningActivitySession['activityType'];
   referenceId: string;
   subjectId?: SubjectId;
+  lessonId?: string;
+  lessonTitle?: string;
   timezone?: string;
 }
 
@@ -29,6 +31,8 @@ export function useActiveLearningTracker({
   activityType,
   referenceId,
   subjectId,
+  lessonId,
+  lessonTitle,
   timezone,
 }: UseActiveLearningTrackerParams) {
   const isFocusedRef = useRef(false);
@@ -39,16 +43,28 @@ export function useActiveLearningTracker({
     activityType,
     referenceId,
     subjectId,
+    lessonId,
+    lessonTitle,
     timezone,
   });
-  latestParamsRef.current = {
-    enabled,
-    userId,
-    activityType,
-    referenceId,
-    subjectId,
-    timezone,
-  };
+
+  useEffect(() => {
+    latestParamsRef.current = {
+      enabled,
+      userId,
+      activityType,
+      referenceId,
+      subjectId,
+      lessonId,
+      lessonTitle,
+      timezone,
+    };
+  }, [enabled, userId, activityType, referenceId, subjectId, lessonId, lessonTitle, timezone]);
+
+  useEffect(() => {
+    if (!userId) return;
+    void sessionTimeService.retryUnsyncedOnceForAppStart(userId);
+  }, [userId]);
 
   const syncTrackingState = useCallback(async () => {
     const p = latestParamsRef.current;
@@ -65,6 +81,8 @@ export function useActiveLearningTracker({
         activityType: p.activityType,
         referenceId: p.referenceId,
         subjectId: p.subjectId,
+        lessonId: p.lessonId,
+        lessonTitle: p.lessonTitle,
         timezone: p.timezone,
       });
     } else {
@@ -88,7 +106,17 @@ export function useActiveLearningTracker({
   // Sync whenever enabled, userId, or active activity identity changes while focused
   useEffect(() => {
     syncTrackingState();
-  }, [enabled, userId, activityType, referenceId, subjectId, timezone, syncTrackingState]);
+  }, [
+    enabled,
+    userId,
+    activityType,
+    referenceId,
+    subjectId,
+    lessonId,
+    lessonTitle,
+    timezone,
+    syncTrackingState,
+  ]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
@@ -118,6 +146,8 @@ export function useActiveLearningTracker({
         activityType: p.activityType,
         referenceId: p.referenceId,
         subjectId: p.subjectId,
+        lessonId: p.lessonId,
+        lessonTitle: p.lessonTitle,
         timezone: p.timezone,
       });
       return;

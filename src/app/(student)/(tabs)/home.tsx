@@ -30,13 +30,16 @@ import {
 import { useAuth } from '../../../context/AuthContext';
 import { useAccessibility } from '../../../context/AccessibilityContext';
 import { useNotifications } from '../../../context/NotificationContext';
+import { useIsOnline } from '../../../hooks/useIsOnline';
 import {
   learningService,
   INITIAL_SUBJECTS,
   getEffectiveStreakCount,
 } from '../../../services/learning/learningService';
+import { contentService } from '../../../services/learning/contentService';
 import { sessionService, isSessionUpcomingConfirmed } from '../../../services/sessions/sessionService';
 import { assignmentService } from '../../../services/assignments/assignmentService';
+import { messagingService } from '../../../services/messaging/messagingService';
 import {
   teacherService,
   TeacherListItem,
@@ -81,6 +84,7 @@ export default function StudentHomeScreen() {
   const { user, studentProfile, refreshSessionFromBackend } = useAuth();
   const { settings } = useAccessibility();
   const { refresh: refreshNotifications } = useNotifications();
+  const isOnline = useIsOnline();
   const { width: windowWidth } = useWindowDimensions();
 
   const [loading, setLoading] = useState(true);
@@ -90,34 +94,12 @@ export default function StudentHomeScreen() {
 
   const [subjects, setSubjects] = useState<Subject[]>(INITIAL_SUBJECTS);
   const [activeLessons, setActiveLessons] = useState<ActiveLessonProgress[]>([]);
-  const [rewards, setRewards] = useState({
-    totalXP: studentProfile?.totalXP ?? 0,
-    streakCount: getEffectiveStreakCount(
-      studentProfile?.streakCount ?? 0,
-      studentProfile?.lastActivityDate,
-      studentProfile?.timezone
-    ),
-  });
+  const [rewards, setRewards] = useState<{ totalXP: number; streakCount: number } | null>(null);
   const [upcomingSessions, setUpcomingSessions] = useState<TeacherSession[]>([]);
   const [assignments, setAssignments] = useState<StudentAssignment[]>([]);
   const [teachers, setTeachers] = useState<TeacherListItem[]>([]);
   const [appointedTeachers, setAppointedTeachers] = useState<TeacherListItem[]>([]);
-
-  useEffect(() => {
-    setRewards({
-      totalXP: studentProfile?.totalXP ?? 0,
-      streakCount: getEffectiveStreakCount(
-        studentProfile?.streakCount ?? 0,
-        studentProfile?.lastActivityDate,
-        studentProfile?.timezone
-      ),
-    });
-  }, [
-    studentProfile?.totalXP,
-    studentProfile?.streakCount,
-    studentProfile?.lastActivityDate,
-    studentProfile?.timezone,
-  ]);
+  const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
 
   useEffect(() => {
     if (user?.role === 'STUDENT' && studentProfile?.onboardingAssessmentCompleted === false) {
@@ -125,47 +107,85 @@ export default function StudentHomeScreen() {
     }
   }, [user?.role, studentProfile?.onboardingAssessmentCompleted]);
 
+  const userId = user?.id;
+  const userRole = user?.role;
+
   const loadData = useCallback(
     async (isInitial = false) => {
       if (isInitial) setLoading(true);
       setHasError(false);
 
       try {
-        if (user?.id && user.role === 'STUDENT') {
-          await learningService.recordQualifyingAppOpen(user.id);
+        if (userId && userRole === 'STUDENT') {
+          await learningService.recordQualifyingAppOpen(userId);
         }
-        const [subs, activeProgress, rewardsSummary, sessions, asgs, teacherList, appointedList] =
-          await Promise.all([
-            learningService.getSubjects(user?.id),
-            learningService.getActiveLessonProgress(user?.id),
-            learningService.getStudentRewardsSummary(user?.id),
-            sessionService.getSessions('UPCOMING', user?.id),
-            user?.id ? assignmentService.getAssignments(user.id) : Promise.resolve([]),
-            teacherService.getTeachers({ activeOnly: true }),
-            teacherService.getAppointedTeachers(user?.id, studentProfile?.assignedTeacherIds),
-          ]);
+        const [
+          subsRes,
+          activeProgressRes,
+          rewardsRes,
+          sessionsRes,
+          asgsRes,
+          teacherRes,
+          appointedRes,
+          convRes,
+        ] = await Promise.allSettled([
+          learningService.getSubjects(userId),
+          learningService.getActiveLessonProgress(userId),
+          learningService.getStudentRewardsSummary(userId),
+          sessionService.fetchSessions('upcoming'),
+          userId ? assignmentService.fetchAssignments() : Promise.resolve({ items: [], fromCache: false, offline: false }),
+          teacherService.fetchTeachers(),
+          teacherService.getAppointedTeachers(userId),
+          messagingService.getConversations(),
+        ]);
 
-        setSubjects(subs);
-        setActiveLessons(activeProgress);
-        setRewards({
-          totalXP: rewardsSummary.totalXP,
-          streakCount: rewardsSummary.streakCount,
-        });
-        setUpcomingSessions(sessions.filter((s) => isSessionUpcomingConfirmed(s.status)));
-        setAssignments(asgs);
-        setTeachers(teacherList.filter((t) => isTeacherActive(t)));
-        setAppointedTeachers(appointedList);
+        if (subsRes.status === 'fulfilled') setSubjects(subsRes.value);
+        if (activeProgressRes.status === 'fulfilled') setActiveLessons(activeProgressRes.value);
+        if (rewardsRes.status === 'fulfilled') {
+          setRewards({
+            totalXP: rewardsRes.value.totalXP,
+            streakCount: rewardsRes.value.streakCount,
+          });
+        }
+        if (sessionsRes.status === 'fulfilled') {
+          setUpcomingSessions(
+            sessionsRes.value.items.filter((s) => isSessionUpcomingConfirmed(s.status))
+          );
+        }
+        if (asgsRes.status === 'fulfilled') setAssignments(asgsRes.value.items);
+        if (teacherRes.status === 'fulfilled') {
+          setTeachers(teacherRes.value.items.filter((t) => isTeacherActive(t)));
+        }
+        if (appointedRes.status === 'fulfilled') setAppointedTeachers(appointedRes.value);
+        if (convRes.status === 'fulfilled') {
+          setUnreadMessagesCount(convRes.value.totalUnread);
+        }
       } catch {
         setHasError(true);
       } finally {
         setLoading(false);
       }
     },
-    [user?.id, studentProfile?.assignedTeacherIds]
+    [userId, userRole]
   );
 
   useEffect(() => {
-    loadData(true);
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadData(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadData]);
+
+  useEffect(() => {
+    const unsubscribe = contentService.subscribe((ev) => {
+      if (ev.changed) {
+        void loadData(false);
+      }
+    });
+    return unsubscribe;
   }, [loadData]);
 
   useFocusEffect(
@@ -178,6 +198,10 @@ export default function StudentHomeScreen() {
 
   const onRefresh = async () => {
     setRefreshing(true);
+    await contentService.syncIfNeeded('pull_to_refresh', {
+      bypassThrottle: true,
+      userId: user?.id,
+    });
     await Promise.all([loadData(false), refreshNotifications().catch(() => {})]);
     setRefreshing(false);
   };
@@ -248,7 +272,11 @@ export default function StudentHomeScreen() {
         (a) => a.status === 'IN_PROGRESS' || a.status === 'ASSIGNED' || a.status === 'OVERDUE'
       ),
       ...assignments.filter(
-        (a) => a.status === 'SUBMITTED' || a.status === 'REVIEWED' || a.status === 'COMPLETED'
+        (a) =>
+          a.status === 'SUBMITTED' ||
+          a.status === 'REVIEWED' ||
+          a.status === 'VERIFIED' ||
+          a.status === 'COMPLETED'
       ),
     ];
     if (isSubjectFilter) {
@@ -277,8 +305,14 @@ export default function StudentHomeScreen() {
     : Colors.textSecondary;
   const cardBorder = settings.highContrast ? Colors.highContrast.border : Colors.border;
 
-  const displayedStreak = rewards.streakCount;
-  const displayedXP = rewards.totalXP;
+  const displayedStreak =
+    rewards?.streakCount ??
+    getEffectiveStreakCount(
+      studentProfile?.streakCount ?? 0,
+      studentProfile?.lastActivityDate,
+      studentProfile?.timezone
+    );
+  const displayedXP = rewards?.totalXP ?? studentProfile?.totalXP ?? 0;
 
   if (loading && subjects.length === 0) {
     return (
@@ -647,9 +681,9 @@ export default function StudentHomeScreen() {
             {upcomingSessions.slice(0, 2).map((sess) => (
               <Pressable
                 key={sess.id}
-                onPress={() => router.push(`/(student)/sessions/call/${sess.id}` as any)}
+                onPress={() => router.push(`/(student)/sessions/${sess.id}` as any)}
                 accessibilityRole="button"
-                accessibilityLabel={`Upcoming session with ${sess.teacherName}, ${sess.date}. Tap to join.`}
+                accessibilityLabel={`Upcoming session with ${sess.teacherName}, ${sess.date}. Tap to view details.`}
                 style={styles.upcomingSessionBanner}
               >
                 <View style={styles.upcomingSessionAvatar}>
@@ -662,7 +696,7 @@ export default function StudentHomeScreen() {
                   </Text>
                 </View>
                 <View style={styles.joinPill}>
-                  <Text style={styles.joinPillText}>Join</Text>
+                  <Text style={styles.joinPillText}>Details</Text>
                 </View>
               </Pressable>
             ))}
@@ -780,27 +814,46 @@ export default function StudentHomeScreen() {
                 Find someone who can guide your learning.
               </Text>
             </View>
-            <Pressable
-              onPress={() => router.push('/(student)/teachers')}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="See all active teachers"
-              style={styles.viewAllBtn}
-            >
-              <Text style={[styles.viewAllText, { color: textSecondary }]}>See All</Text>
-            </Pressable>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <Pressable
+                onPress={() => router.push('/(student)/messaging' as any)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={`Messages${unreadMessagesCount > 0 ? `, ${unreadMessagesCount} unread` : ''}`}
+                style={styles.viewAllBtn}
+              >
+                <Text style={[styles.viewAllText, { color: Colors.lavenderDark }]}>
+                  Messages{unreadMessagesCount > 0 ? ` (${unreadMessagesCount})` : ''}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => router.push('/(student)/teachers')}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="See all active teachers"
+                style={styles.viewAllBtn}
+              >
+                <Text style={[styles.viewAllText, { color: textSecondary }]}>See All</Text>
+              </Pressable>
+            </View>
           </View>
 
           {filteredTeachers.length === 0 ? (
             <View style={[styles.emptyCard, { marginHorizontal: 16, borderColor: cardBorder }]}>
               <View style={styles.emptyIconCircle}>
-                <Ionicons name="people-outline" size={24} color={Colors.lavenderDark} />
+                <Ionicons
+                  name={isOnline ? 'people-outline' : 'cloud-offline-outline'}
+                  size={24}
+                  color={Colors.lavenderDark}
+                />
               </View>
               <Text style={[styles.emptyTitle, { color: textPrimary }]}>
-                No active teachers right now
+                {isOnline ? 'No active teachers right now' : 'Teachers require internet'}
               </Text>
               <Text style={[styles.emptyBody, { color: textSecondary }]}>
-                Active teachers will appear here as soon as they become available.
+                {isOnline
+                  ? 'Active teachers will appear here as soon as they become available.'
+                  : 'Connect to the internet to browse teachers and view live session slots.'}
               </Text>
             </View>
           ) : (

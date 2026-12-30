@@ -12,15 +12,31 @@ import React, {
   useMemo,
   useRef,
 } from 'react';
-import { useAuth as useClerkAuth, useUser } from '@clerk/expo';
-import { User, StudentProfile, TeacherProfile, UserRole } from '../types';
+import { useAuth as useClerkAuth, useUser, getClerkInstance } from '@clerk/expo';
+import { router } from 'expo-router';
+import {
+  StudentProfile,
+  TeacherProfile,
+  User,
+  UserRole,
+} from '../types';
 import {
   authService,
   AuthSession,
   ClerkUserSnapshot,
   resolveRoleFromPublicMetadata,
 } from '../services/auth/authService';
-import { setApiAuthHandlers } from '../lib/apiClient';
+import {
+  isDeviceOnline,
+  resetAccountDisabledState,
+  resetUnauthorizedState,
+  setApiAuthHandlers,
+} from '../lib/apiClient';
+import { syncEngine } from '../services/sync/syncEngine';
+import { contentService } from '../services/learning/contentService';
+import '../services/learning/learningService';
+import '../services/learning/sessionTimeService';
+import '../services/assessments/assessmentService';
 import { parseClerkError } from '../utils/clerkErrors';
 
 interface AuthContextType {
@@ -33,6 +49,8 @@ interface AuthContextType {
   role: UserRole;
   studentProfile: StudentProfile | null;
   teacherProfile: TeacherProfile | null;
+  accountDisabled: boolean;
+  clearAccountDisabled: () => void;
   adminBlockedMessage: string | null;
   clearAdminBlockedMessage: () => void;
   logout: () => Promise<void>;
@@ -61,6 +79,8 @@ const AuthContext = createContext<AuthContextType>({
   role: 'STUDENT',
   studentProfile: null,
   teacherProfile: null,
+  accountDisabled: false,
+  clearAccountDisabled: () => {},
   adminBlockedMessage: null,
   clearAdminBlockedMessage: () => {},
   logout: async () => {},
@@ -81,13 +101,15 @@ function splitFullName(fullName: string): { firstName: string; lastName?: string
 }
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { isLoaded: isAuthLoaded, isSignedIn, signOut, getToken } = useClerkAuth();
+  const { isLoaded: isAuthLoaded, isSignedIn, sessionId, signOut, getToken } = useClerkAuth();
   const { isLoaded: isUserLoaded, user: clerkUser } = useUser();
 
   const [isInitialized, setIsInitialized] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [session, setSession] = useState<AuthSession | null>(null);
+  const [accountDisabled, setAccountDisabled] = useState(false);
   const [adminBlockedMessage, setAdminBlockedMessage] = useState<string | null>(null);
+  const [hydratedBootstrapKey, setHydratedBootstrapKey] = useState<string | null>(null);
 
   // Refs keep Clerk callback references stable so effects never loop on re-renders
   const getTokenRef = useRef(getToken);
@@ -96,23 +118,86 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const isAuthLoadedRef = useRef(Boolean(isAuthLoaded));
   const clerkUserRef = useRef(clerkUser);
 
+  const primaryEmail =
+    clerkUser?.primaryEmailAddress?.emailAddress ||
+    clerkUser?.emailAddresses?.[0]?.emailAddress ||
+    '';
+  const clerkUserId = clerkUser?.id ?? null;
+  const clerkFullName = clerkUser?.fullName ?? '';
+  const clerkFirstName = clerkUser?.firstName ?? '';
+  const clerkLastName = clerkUser?.lastName ?? '';
+  const clerkRoleRaw =
+    typeof clerkUser?.publicMetadata?.role === 'string' ? clerkUser.publicMetadata.role : '';
+  const clerkCreatedAtIso = clerkUser?.createdAt ? clerkUser.createdAt.toISOString() : '';
+  const clerkLastSignInIso = clerkUser?.lastSignInAt ? clerkUser.lastSignInAt.toISOString() : '';
+
   useEffect(() => {
     getTokenRef.current = getToken;
     signOutRef.current = signOut;
     isSignedInRef.current = Boolean(isSignedIn);
     isAuthLoadedRef.current = Boolean(isAuthLoaded);
     clerkUserRef.current = clerkUser;
-  }, [getToken, signOut, isSignedIn, isAuthLoaded, clerkUser]);
+    // Intentionally keyed on primitive Clerk state only so Clerk object identity never loops effects.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    isAuthLoaded,
+    isSignedIn,
+    isUserLoaded,
+    clerkUserId,
+    clerkFullName,
+    clerkFirstName,
+    clerkLastName,
+    clerkRoleRaw,
+    primaryEmail,
+  ]);
 
   const lastSyncedKeyRef = useRef<string | null>(null);
   const adminSignOutUserIdRef = useRef<string | null>(null);
+  const accountDisabledHandledRef = useRef<boolean>(false);
+  const bootstrappedSessionKeyRef = useRef<string | null>(null);
+  const expectedBootstrapKeyRef = useRef<string | null>(null);
 
   const clearAdminBlockedMessage = useCallback(() => {
     setAdminBlockedMessage(null);
   }, []);
 
+  const clearAccountDisabled = useCallback(() => {
+    accountDisabledHandledRef.current = false;
+    resetAccountDisabledState();
+    resetUnauthorizedState();
+    setAccountDisabled(false);
+  }, []);
+
+  const handleAccountDisabled = useCallback(async () => {
+    if (accountDisabledHandledRef.current) return;
+    accountDisabledHandledRef.current = true;
+
+    const disabledUserId =
+      clerkUserRef.current?.id || authService.getCurrentUser()?.id || null;
+
+    lastSyncedKeyRef.current = 'account_disabled';
+    bootstrappedSessionKeyRef.current = null;
+    syncEngine.stopForAccountDisabled(disabledUserId);
+    contentService.stopSessionOnly();
+    setHydratedBootstrapKey(null);
+    authService.clearAuthSessionOnly();
+    setSession(null);
+    setAccountDisabled(true);
+
+    try {
+      await signOutRef.current();
+    } catch {
+      // Ignore if session already revoked/signed out
+    }
+
+    router.replace('/(auth)/account-disabled');
+  }, []);
+
   const handleUnauthorized = useCallback(async () => {
     lastSyncedKeyRef.current = 'signed_out';
+    bootstrappedSessionKeyRef.current = null;
+    syncEngine.stopSessionOnly();
+    setHydratedBootstrapKey(null);
     authService.clearAuthSessionOnly();
     setSession(null);
     try {
@@ -125,12 +210,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     setApiAuthHandlers({
       getToken: async (options) => {
-        if (!isAuthLoadedRef.current || !isSignedInRef.current) return null;
-        return getTokenRef.current(options?.skipCache ? { skipCache: true } : undefined);
+        const opts = options?.skipCache ? { skipCache: true } : undefined;
+        if (isAuthLoadedRef.current) {
+          const hookToken = await getTokenRef.current(opts).catch(() => null);
+          if (hookToken) return hookToken;
+        }
+        try {
+          return (await getClerkInstance()?.session?.getToken(opts)) ?? null;
+        } catch {
+          return null;
+        }
       },
       onUnauthorized: handleUnauthorized,
+      onAccountDisabled: handleAccountDisabled,
     });
-  }, [handleUnauthorized]);
+  }, [handleUnauthorized, handleAccountDisabled]);
 
   useEffect(() => {
     const unsubscribe = authService.subscribe((updatedSession) => {
@@ -139,96 +233,100 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return unsubscribe;
   }, []);
 
-  const primaryEmail =
-    clerkUser?.primaryEmailAddress?.emailAddress ||
-    clerkUser?.emailAddresses?.[0]?.emailAddress ||
-    '';
-
   const displayName = useMemo(() => {
-    if (!clerkUser) return '';
+    if (!clerkUserId) return '';
     return (
-      clerkUser.fullName?.trim() ||
-      [clerkUser.firstName, clerkUser.lastName].filter(Boolean).join(' ').trim() ||
+      clerkFullName.trim() ||
+      [clerkFirstName, clerkLastName].filter(Boolean).join(' ').trim() ||
       primaryEmail.split('@')[0] ||
       'Learner'
     );
-  }, [clerkUser, primaryEmail]);
+  }, [clerkUserId, clerkFullName, clerkFirstName, clerkLastName, primaryEmail]);
 
   const clerkRole: UserRole = useMemo(() => {
-    if (!clerkUser) return 'STUDENT';
-    return resolveRoleFromPublicMetadata(clerkUser.publicMetadata);
-  }, [clerkUser]);
-
-  const clerkUserId = clerkUser?.id ?? null;
-  const clerkCreatedAtIso = clerkUser?.createdAt ? clerkUser.createdAt.toISOString() : '';
-  const clerkLastSignInIso = clerkUser?.lastSignInAt ? clerkUser.lastSignInAt.toISOString() : '';
+    return resolveRoleFromPublicMetadata(clerkRoleRaw ? { role: clerkRoleRaw } : undefined);
+  }, [clerkRoleRaw]);
 
   useEffect(() => {
     let active = true;
 
     const syncClerk = async () => {
-      if (!isAuthLoaded || (isSignedIn && !isUserLoaded)) {
-        return;
-      }
-
-      if (!isSignedIn || !clerkUserId) {
-        adminSignOutUserIdRef.current = null;
-        if (lastSyncedKeyRef.current !== 'signed_out') {
-          lastSyncedKeyRef.current = 'signed_out';
-          authService.clearAuthSessionOnly();
+      try {
+        if (!isAuthLoaded || (isSignedIn && !isUserLoaded)) {
+          return;
         }
-        if (active) {
-          setSession((prev) => (prev === null ? prev : null));
-          setIsInitialized(true);
-        }
-        return;
-      }
 
-      if (clerkRole === 'ADMIN') {
-        if (adminSignOutUserIdRef.current !== clerkUserId) {
-          adminSignOutUserIdRef.current = clerkUserId;
-          lastSyncedKeyRef.current = `admin_blocked:${clerkUserId}`;
+        if (accountDisabledHandledRef.current) {
           if (active) {
-            setAdminBlockedMessage(
-              'Admin accounts are managed on the Lumina Admin Web Portal and cannot sign in to the mobile app.'
-            );
-            setSession(null);
+            setSession((prev) => (prev === null ? prev : null));
             setIsInitialized(true);
           }
-          authService.clearAuthSessionOnly();
-          try {
-            await signOutRef.current();
-          } catch {
-            // Ignore sign-out errors
-          }
+          return;
         }
-        return;
-      }
 
-      const syncKey = `${clerkUserId}:${clerkRole}:${displayName}:${primaryEmail}`;
-      if (lastSyncedKeyRef.current === syncKey && authService.getCurrentSession()) {
+        if (!isSignedIn || !clerkUserId) {
+          adminSignOutUserIdRef.current = null;
+          if (lastSyncedKeyRef.current !== 'signed_out' && lastSyncedKeyRef.current !== 'account_disabled') {
+            lastSyncedKeyRef.current = 'signed_out';
+            authService.clearAuthSessionOnly();
+          }
+          if (active) {
+            setSession((prev) => (prev === null ? prev : null));
+            setIsInitialized(true);
+          }
+          return;
+        }
+
+        if (clerkRole === 'ADMIN') {
+          if (adminSignOutUserIdRef.current !== clerkUserId) {
+            adminSignOutUserIdRef.current = clerkUserId;
+            lastSyncedKeyRef.current = `admin_blocked:${clerkUserId}`;
+            if (active) {
+              setAdminBlockedMessage(
+                'Admin accounts are managed on the Lumina Admin Web Portal and cannot sign in to the mobile app.'
+              );
+              setSession(null);
+              setIsInitialized(true);
+            }
+            authService.clearAuthSessionOnly();
+            try {
+              await signOutRef.current();
+            } catch {
+              // Ignore sign-out errors
+            }
+          }
+          return;
+        }
+
+        const syncKey = `${clerkUserId}:${clerkRole}:${displayName}:${primaryEmail}`;
+        if (lastSyncedKeyRef.current === syncKey && authService.getCurrentSession()) {
+          if (active) {
+            setIsInitialized(true);
+          }
+          return;
+        }
+
+        lastSyncedKeyRef.current = syncKey;
+
+        const snapshot: ClerkUserSnapshot = {
+          id: clerkUserId,
+          email: primaryEmail,
+          name: displayName,
+          role: clerkRole,
+          createdAt: clerkCreatedAtIso || new Date().toISOString(),
+          lastLoginAt: clerkLastSignInIso || new Date().toISOString(),
+        };
+
+        const token = await getTokenRef.current().catch(() => null);
+        const synced = await authService.syncFromClerkUser(snapshot, token);
+        if (active) {
+          setSession(synced);
+          setIsInitialized(true);
+        }
+      } catch {
         if (active) {
           setIsInitialized(true);
         }
-        return;
-      }
-
-      lastSyncedKeyRef.current = syncKey;
-
-      const snapshot: ClerkUserSnapshot = {
-        id: clerkUserId,
-        email: primaryEmail,
-        name: displayName,
-        role: clerkRole,
-        createdAt: clerkCreatedAtIso || new Date().toISOString(),
-        lastLoginAt: clerkLastSignInIso || new Date().toISOString(),
-      };
-
-      const token = await getTokenRef.current().catch(() => null);
-      const synced = await authService.syncFromClerkUser(snapshot, token);
-      if (active) {
-        setSession(synced);
-        setIsInitialized(true);
       }
     };
 
@@ -249,10 +347,110 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     clerkLastSignInIso,
   ]);
 
+  const expectedBootstrapKey =
+    isAuthLoaded && isSignedIn && isUserLoaded && clerkUserId && clerkRole !== 'ADMIN'
+      ? `${sessionId || 'active'}:${clerkUserId}`
+      : null;
+
+  const bootstrapBackendUser = useCallback(
+    async (
+      userId: string,
+      bootstrapKey: string,
+      roleForSync: UserRole,
+      isStillActive: () => boolean = () => true
+    ) => {
+      try {
+        const localCompleted = Boolean(
+          authService.getCurrentSession()?.studentProfile?.onboardingAssessmentCompleted
+        );
+        const online = await isDeviceOnline();
+
+        if (!isStillActive()) return;
+
+        // If local state is already onboarded or device is offline, release the UI immediately
+        // and sync the outbox + server state in the background without blocking.
+        if (roleForSync !== 'STUDENT' || !online || localCompleted) {
+          setHydratedBootstrapKey(bootstrapKey);
+          if (roleForSync === 'STUDENT') {
+            void contentService.startForUser(userId);
+          }
+          void syncEngine.startForUser(userId);
+          return;
+        }
+
+        // Fresh sign-in while online with no local assessment completion yet:
+        // pull once so returning students route straight to Home instead of Onboarding Assessment.
+        void contentService.startForUser(userId);
+        await syncEngine.startForUser(userId);
+      } catch {
+        // Offline-first: never block sign-in if network sync encounters an error
+      } finally {
+        if (isStillActive() || expectedBootstrapKeyRef.current === bootstrapKey) {
+          setHydratedBootstrapKey(bootstrapKey);
+        }
+      }
+    },
+    []
+  );
+
+  const hasSessionForCurrentUser = Boolean(
+    session && clerkUserId && session.user.id === clerkUserId
+  );
+
+  useEffect(() => {
+    expectedBootstrapKeyRef.current = expectedBootstrapKey;
+  }, [expectedBootstrapKey]);
+
+  useEffect(() => {
+    if (!isAuthLoaded || !isSignedIn) {
+      bootstrappedSessionKeyRef.current = null;
+      return;
+    }
+
+    if (
+      !isUserLoaded ||
+      !clerkUserId ||
+      clerkRole === 'ADMIN' ||
+      accountDisabledHandledRef.current ||
+      !hasSessionForCurrentUser ||
+      !expectedBootstrapKey
+    ) {
+      return;
+    }
+
+    if (bootstrappedSessionKeyRef.current === expectedBootstrapKey) {
+      return;
+    }
+
+    bootstrappedSessionKeyRef.current = expectedBootstrapKey;
+    resetUnauthorizedState();
+    resetAccountDisabledState();
+    let active = true;
+
+    void bootstrapBackendUser(clerkUserId, expectedBootstrapKey, clerkRole, () => active);
+
+    return () => {
+      active = false;
+    };
+  }, [
+    isAuthLoaded,
+    isSignedIn,
+    isUserLoaded,
+    clerkUserId,
+    clerkRole,
+    hasSessionForCurrentUser,
+    expectedBootstrapKey,
+    bootstrapBackendUser,
+  ]);
+
   const logout = useCallback(async () => {
     setIsLoading(true);
     try {
       lastSyncedKeyRef.current = 'signed_out';
+      bootstrappedSessionKeyRef.current = null;
+      syncEngine.stopSessionOnly();
+      contentService.stopSessionOnly();
+      setHydratedBootstrapKey(null);
       await signOutRef.current();
       authService.clearAuthSessionOnly();
       setSession(null);
@@ -271,6 +469,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       await activeClerkUser.delete();
       lastSyncedKeyRef.current = 'signed_out';
+      bootstrappedSessionKeyRef.current = null;
+      syncEngine.stopSessionOnly();
+      contentService.stopSessionOnly();
+      setHydratedBootstrapKey(null);
       await authService.clearUserLocalData(targetUserId);
       setSession(null);
       try {
@@ -386,11 +588,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     isAuthLoaded && (!isSignedIn || (isUserLoaded && (clerkRole === 'ADMIN' || session !== null)))
   );
 
+  const isStudentHydrationReady =
+    clerkRole !== 'STUDENT' ||
+    !expectedBootstrapKey ||
+    hydratedBootstrapKey === expectedBootstrapKey;
+
   const signedInReady = Boolean(isSignedIn && session && role !== 'ADMIN');
 
   const value = useMemo<AuthContextType>(
     () => ({
-      isInitialized: Boolean(isInitialized && isLoaded),
+      isInitialized: Boolean(isInitialized && isLoaded && isStudentHydrationReady),
       isLoaded,
       isSignedIn: signedInReady,
       isLoading,
@@ -399,6 +606,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       role,
       studentProfile: session?.studentProfile || null,
       teacherProfile: session?.teacherProfile || null,
+      accountDisabled,
+      clearAccountDisabled,
       adminBlockedMessage,
       clearAdminBlockedMessage,
       logout,
@@ -413,10 +622,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [
       isInitialized,
       isLoaded,
+      isStudentHydrationReady,
       signedInReady,
       isLoading,
       session,
       role,
+      accountDisabled,
+      clearAccountDisabled,
       adminBlockedMessage,
       clearAdminBlockedMessage,
       logout,
@@ -430,7 +642,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ]
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      {children}
+    </AuthContext.Provider>
+  );
 };
 
 export const useAuth = () => useContext(AuthContext);

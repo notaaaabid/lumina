@@ -3,62 +3,87 @@ import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, Radius, Typography, Shadows, Spacing } from '../../../constants/theme';
+import { Colors, Radius, Typography, Shadows } from '../../../constants/theme';
 import { Header } from '../../../components/navigation/Header';
 import { StatusBadge } from '../../../components/common/StatusBadge';
+import { Input } from '../../../components/common/Input';
 import { PrimaryButton } from '../../../components/common/PrimaryButton';
 import { SecondaryButton } from '../../../components/common/SecondaryButton';
+import { OfflineNoticeBar } from '../../../components/common/OfflineNoticeBar';
 import { useAccessibility } from '../../../context/AccessibilityContext';
-import { useAuth } from '../../../context/AuthContext';
 import { useToast } from '../../../context/ToastContext';
+import { useIsOnline } from '../../../hooks/useIsOnline';
 import { assignmentService, isAssignmentVerifiedCompleted } from '../../../services/assignments/assignmentService';
 import { XP_REWARD_RULES } from '../../../services/rewards/xpService';
 import { feedbackService } from '../../../services/feedback/feedbackService';
 import { StudentAssignment } from '../../../types';
+import { formatDisplayDayTime } from '../../../utils/dateTime';
 
 export default function AssignmentDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const assignmentId = id || '';
+  const isOnline = useIsOnline();
 
   const [assignment, setAssignment] = useState<StudentAssignment | null>(null);
+  const [submissionText, setSubmissionText] = useState('');
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const { user } = useAuth();
   const { settings } = useAccessibility();
   const { showSuccess, showError } = useToast();
 
   useEffect(() => {
     let active = true;
     if (!assignmentId) {
-      setLoading(false);
-      return;
+      Promise.resolve().then(() => {
+        if (active) setLoading(false);
+      });
+      return () => {
+        active = false;
+      };
     }
-    assignmentService.getAssignmentById(assignmentId, user?.id).then((a) => {
-      if (!active) return;
-      setAssignment(a || null);
-      setLoading(false);
-    });
+    assignmentService
+      .getAssignmentById(assignmentId)
+      .then((a) => {
+        if (!active) return;
+        setAssignment(a || null);
+        if (a?.submissionText) {
+          setSubmissionText(a.submissionText);
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
     return () => {
       active = false;
     };
-  }, [assignmentId, user?.id]);
+  }, [assignmentId]);
 
   const handleSubmitAssignment = async () => {
     if (!assignment) return;
+    const textToSubmit =
+      submissionText.trim() || 'Completed the assigned lesson activity.';
     setSubmitting(true);
     try {
-      // Submitting does NOT grant XP — XP is awarded only after Admin verification.
-      const updated = await assignmentService.updateAssignmentStatus(assignment.id, 'SUBMITTED');
-      if (updated) setAssignment(updated);
+      const res = await assignmentService.submitAssignment(assignment.id, {
+        submissionText: textToSubmit,
+      });
+      setAssignment(res.assignment);
       setSubmitting(false);
       void feedbackService.trigger('ASSIGNMENT_SUBMITTED');
-      showSuccess(
-        'Assignment Submitted!',
-        'Sent for Admin verification. 30 XP will be awarded once verified.'
-      );
-    } catch {
+      if (res.queuedOffline) {
+        showSuccess(
+          'Saved on This Device',
+          'Your assignment submission is saved and will sync automatically when you are back online.'
+        );
+      } else {
+        showSuccess(
+          'Assignment Submitted!',
+          'Sent for teacher/admin verification. 30 XP will be awarded once verified.'
+        );
+      }
+    } catch (e: any) {
       setSubmitting(false);
-      showError('Could not submit. Your progress is saved.');
+      showError(e?.message || 'Could not submit right now. Please try again.');
     }
   };
 
@@ -140,27 +165,38 @@ export default function AssignmentDetailScreen() {
           </View>
 
           <Text style={styles.sectionHeader}>Instructions & Guidance</Text>
-          <Text style={styles.descriptionText}>{assignment.description}</Text>
+          <Text style={styles.descriptionText}>{assignment.instructions || assignment.description}</Text>
 
-          {/* Teacher Feedback Notes (if reviewed) */}
-          {assignment.teacherFeedbackNotes ? (
+          {!isOnline ? (
+            <OfflineNoticeBar
+              message="You're offline — You can still submit your assignment. It will be saved and synced automatically when online."
+              style={{ marginTop: 14 }}
+            />
+          ) : null}
+
+          {/* Teacher Feedback Notes (if reviewed / rejected) */}
+          {assignment.feedback || assignment.rejectionReason || assignment.teacherFeedbackNotes ? (
             <View style={styles.feedbackCard}>
               <View style={styles.feedbackHeader}>
                 <Ionicons name="chatbubbles" size={18} color={Colors.tealDark} style={{ marginRight: 6 }} />
-                <Text style={styles.feedbackTitle}>Teacher Feedback</Text>
+                <Text style={styles.feedbackTitle}>Educator Feedback</Text>
               </View>
-              <Text style={styles.feedbackText}>"{assignment.teacherFeedbackNotes}"</Text>
+              <Text style={styles.feedbackText}>
+                &ldquo;{assignment.feedback || assignment.rejectionReason || assignment.teacherFeedbackNotes}&rdquo;
+              </Text>
             </View>
           ) : null}
 
           {/* Action Buttons */}
           <View style={styles.actionContainer}>
-            <PrimaryButton
-              title="OPEN LESSON ACTIVITY"
-              onPress={() => router.push(`/(student)/lesson/${assignment.lessonId}` as any)}
-              size="large"
-              style={{ marginTop: 20 }}
-            />
+            {assignment.lessonId ? (
+              <PrimaryButton
+                title="OPEN LESSON ACTIVITY"
+                onPress={() => router.push(`/(student)/lesson/${assignment.lessonId}` as any)}
+                size="large"
+                style={{ marginTop: 20 }}
+              />
+            ) : null}
 
             {isVerifiedCompleted ? (
               <View style={styles.submittedBanner}>
@@ -168,7 +204,10 @@ export default function AssignmentDetailScreen() {
                 <View style={{ flex: 1 }}>
                   <Text style={styles.submittedTitle}>Verified & Completed (+30 XP) ✓</Text>
                   <Text style={styles.submittedSub}>
-                    Admin verification confirmed. Recorded in your Profile and Learning Plan.
+                    Verification confirmed
+                    {assignment.reviewedDay
+                      ? ` on ${formatDisplayDayTime({ day: assignment.reviewedDay, time: assignment.reviewedAt })} IST.`
+                      : '.'}
                   </Text>
                 </View>
               </View>
@@ -177,25 +216,41 @@ export default function AssignmentDetailScreen() {
                 <Ionicons name="time-outline" size={24} color={Colors.butterDark} style={{ marginRight: 8 }} />
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.submittedTitle, { color: Colors.butterDark }]}>
-                    Submitted — Pending Admin Verification
+                    {assignment.offlinePendingSync
+                      ? 'Saved Offline — Will Submit Automatically'
+                      : 'Submitted — Pending Verification'}
                   </Text>
                   <Text style={styles.submittedSub}>
-                    30 XP will be credited once an authorized Admin reviews and verifies this submission.
+                    {assignment.submittedDay
+                      ? `Submitted ${formatDisplayDayTime({ day: assignment.submittedDay, time: assignment.submittedAt })} IST. `
+                      : ''}
+                    30 XP will be credited once verified.
                   </Text>
                 </View>
               </View>
             ) : (
-              <SecondaryButton
-                title={
-                  assignment.status === 'REJECTED'
-                    ? 'Revise & Resubmit'
-                    : 'Mark as Finished & Submit'
-                }
-                onPress={handleSubmitAssignment}
-                loading={submitting}
-                size="large"
-                style={{ marginTop: 10 }}
-              />
+              <View style={{ marginTop: 14 }}>
+                <Input
+                  label="Your Submission Note"
+                  placeholder="Write a brief note or answer about your completed work..."
+                  value={submissionText}
+                  onChangeText={setSubmissionText}
+                  multiline
+                  numberOfLines={3}
+                  style={{ height: 80, textAlignVertical: 'top' }}
+                />
+                <SecondaryButton
+                  title={
+                    assignment.status === 'REJECTED'
+                      ? 'Revise & Resubmit'
+                      : 'Mark as Finished & Submit'
+                  }
+                  onPress={handleSubmitAssignment}
+                  loading={submitting}
+                  size="large"
+                  style={{ marginTop: 6 }}
+                />
+              </View>
             )}
           </View>
         </View>

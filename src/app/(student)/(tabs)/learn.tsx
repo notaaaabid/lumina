@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   Pressable,
+  RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams, useFocusEffect } from 'expo-router';
@@ -21,6 +22,7 @@ import {
   INITIAL_SUBJECTS,
   LevelProgressionState,
 } from '../../../services/learning/learningService';
+import { contentService } from '../../../services/learning/contentService';
 import {
   Subject,
   SubjectId,
@@ -63,7 +65,12 @@ export default function StudentLearnScreen() {
   const [subjects, setSubjects] = useState<Subject[]>(INITIAL_SUBJECTS);
   const [currentSubject, setCurrentSubject] = useState<Subject>(INITIAL_SUBJECTS[0]);
   const [nodes, setNodes] = useState<PathNodeType[]>([]);
+  const [bonusNodes, setBonusNodes] = useState<PathNodeType[]>([]);
+  const [archivedNodes, setArchivedNodes] = useState<PathNodeType[]>([]);
   const [recentLesson, setRecentLesson] = useState<ActiveLessonProgress | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [hasNewContentBanner, setHasNewContentBanner] = useState(false);
+  const isScreenOpenRef = useRef(false);
   const [progression, setProgression] = useState<LevelProgressionState>({
     currentLevel:
       studentProfile?.onboardingAssessmentResult?.recommendedLevel ||
@@ -75,27 +82,35 @@ export default function StudentLearnScreen() {
     completedLevels: studentProfile?.completedLevels || [],
     journeyCompleted: Boolean(studentProfile?.learningJourneyCompleted),
     subjectCompletion: {
-      math: { completed: 0, total: 10 },
-      english: { completed: 0, total: 10 },
-      general: { completed: 0, total: 10 },
-      lifeskills: { completed: 0, total: 10 },
+      math: { completed: 0, total: 0 },
+      english: { completed: 0, total: 0 },
+      general: { completed: 0, total: 0 },
+      lifeskills: { completed: 0, total: 0 },
     },
   });
 
   useEffect(() => {
+    let active = true;
     if (subjectParam && ['math', 'english', 'general', 'lifeskills'].includes(subjectParam)) {
-      setSelectedSubjectId(subjectParam);
+      Promise.resolve().then(() => {
+        if (active) setSelectedSubjectId(subjectParam);
+      });
       learningService.recordSubjectOpened(user?.id, subjectParam).catch(() => {});
     }
+    return () => {
+      active = false;
+    };
   }, [subjectParam, user?.id]);
 
   const loadData = useCallback(
     async (subId: SubjectId) => {
       const progState = await learningService.getLevelProgression(user?.id);
-      const [subList, sub, nodeList, recent] = await Promise.all([
+      const [subList, sub, nodeList, bonusList, archivedList, recent] = await Promise.all([
         learningService.getSubjects(user?.id),
         learningService.getSubjectById(subId, user?.id),
         learningService.getPathNodesForSubject(subId, user?.id, progState.currentLevel),
+        learningService.getBonusNodesForSubject(subId, user?.id),
+        learningService.getArchivedCompletedNodesForSubject(subId, user?.id),
         learningService.getMostRecentLesson(user?.id),
       ]);
 
@@ -103,22 +118,64 @@ export default function StudentLearnScreen() {
       setSubjects(subList);
       if (sub) setCurrentSubject(sub);
       setNodes(nodeList);
+      setBonusNodes(bonusList);
+      setArchivedNodes(archivedList);
       setRecentLesson(recent);
     },
     [user?.id]
   );
 
   useEffect(() => {
-    loadData(selectedSubjectId);
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadData(selectedSubjectId);
+    });
+    return () => {
+      active = false;
+    };
+  }, [selectedSubjectId, loadData]);
+
+  useEffect(() => {
+    const unsubscribe = contentService.subscribe((event) => {
+      if (event.changed) {
+        setHasNewContentBanner(false);
+        void loadData(selectedSubjectId);
+      }
+    });
+    return unsubscribe;
   }, [selectedSubjectId, loadData]);
 
   useFocusEffect(
     useCallback(() => {
-      loadData(selectedSubjectId);
+      isScreenOpenRef.current = true;
+      setHasNewContentBanner(false);
+      void loadData(selectedSubjectId);
+      return () => {
+        isScreenOpenRef.current = false;
+      };
     }, [selectedSubjectId, loadData])
   );
 
+  const onRefresh = async () => {
+    setRefreshing(true);
+    setHasNewContentBanner(false);
+    await contentService.syncIfNeeded('pull_to_refresh', {
+      bypassThrottle: true,
+      userId: user?.id,
+    });
+    await loadData(selectedSubjectId);
+    setRefreshing(false);
+  };
+
+  const handleApplyNewContent = async () => {
+    setHasNewContentBanner(false);
+    await loadData(selectedSubjectId);
+  };
+
   const handleNodePress = (node: PathNodeType) => {
+    if (node.isArchived && !contentService.getLessonSync(node.lessonId)) {
+      return;
+    }
     router.push(`/(student)/lesson/${node.lessonId}` as any);
   };
 
@@ -151,7 +208,30 @@ export default function StudentLearnScreen() {
         showNotificationBell
       />
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.ink} />
+        }
+      >
+        {hasNewContentBanner ? (
+          <View style={styles.newContentBanner} accessibilityLiveRegion="polite">
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+              <Ionicons name="sparkles-outline" size={16} color={Colors.ink} />
+              <Text style={styles.newContentBannerText}>New lessons available</Text>
+            </View>
+            <Pressable
+              onPress={handleApplyNewContent}
+              accessibilityRole="button"
+              accessibilityLabel="Refresh new lessons"
+              style={styles.newContentRefreshBtn}
+            >
+              <Text style={styles.newContentRefreshText}>Refresh</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
         <HighlightText
           prefix="Your learning "
           highlight="paths"
@@ -253,7 +333,7 @@ export default function StudentLearnScreen() {
             Your Subjects
           </Text>
           <Text style={styles.sectionSubtitle}>
-            Clear all 10 lessons in each subject at {formatLevel(activeLevel)} level to advance
+            Clear all lessons in each subject at {formatLevel(activeLevel)} level to advance
           </Text>
         </View>
 
@@ -261,7 +341,9 @@ export default function StudentLearnScreen() {
           {subjects.map((sub) => {
             const isSelected = sub.id === selectedSubjectId;
             const pastel = SUBJECT_PASTELS[sub.id] || SUBJECT_PASTELS.math;
-            const comp = progression.subjectCompletion[sub.id] || { completed: 0, total: 10 };
+            const comp = progression.subjectCompletion[sub.id] || { completed: 0, total: 0 };
+            const isSubjectLevelCleared =
+              comp.total > 0 && comp.completed >= comp.total;
             return (
               <Pressable
                 key={sub.id}
@@ -283,7 +365,7 @@ export default function StudentLearnScreen() {
                     <View style={styles.selectedDot}>
                       <Ionicons name="checkmark" size={12} color="#FFFFFF" />
                     </View>
-                  ) : comp.completed >= comp.total ? (
+                  ) : isSubjectLevelCleared ? (
                     <View style={[styles.selectedDot, { backgroundColor: Colors.primary }]}>
                       <Ionicons name="checkmark" size={12} color="#FFFFFF" />
                     </View>
@@ -335,15 +417,17 @@ export default function StudentLearnScreen() {
           </View>
         </View>
 
-        {/* 4. Current Level Path Lessons (Strictly 10 lessons for current active level only) */}
+        {/* 4. Current Level Path Lessons (Dynamic active count) */}
         <View style={styles.unitHeader}>
           <View style={styles.unitPill}>
             <Text style={styles.unitText}>
-              {activeLevel} • {currentSubject.name.toUpperCase()} ({nodes.length} LESSONS)
+              {activeLevel} • {currentSubject.name.toUpperCase()} ({nodes.length}{' '}
+              {nodes.length === 1 ? 'LESSON' : 'LESSONS'})
             </Text>
           </View>
           <Text style={styles.unitDesc}>
-            Complete all {nodes.length} {formatLevel(activeLevel)} lessons in every subject to unlock the next level.
+            Complete all {nodes.length} {formatLevel(activeLevel)}{' '}
+            {nodes.length === 1 ? 'lesson' : 'lessons'} in every subject to unlock the next level.
           </Text>
         </View>
 
@@ -359,6 +443,62 @@ export default function StudentLearnScreen() {
             />
           ))}
         </View>
+
+        {/* Optional Bonus Lessons added to levels the student has already completed */}
+        {bonusNodes.length > 0 ? (
+          <View style={styles.extraSection}>
+            <View style={styles.unitHeader}>
+              <View style={[styles.unitPill, { backgroundColor: Colors.butterLight }]}>
+                <Text style={styles.unitText}>
+                  OPTIONAL BONUS LESSONS ({bonusNodes.length})
+                </Text>
+              </View>
+              <Text style={styles.unitDesc}>
+                New lessons added to levels you have already completed. Try them anytime for extra practice!
+              </Text>
+            </View>
+            <View style={styles.nodesList}>
+              {bonusNodes.map((node, index) => (
+                <LearningPathNode
+                  key={`bonus_${node.id}`}
+                  node={node}
+                  subjectColor={currentSubject.color}
+                  darkColor={currentSubject.darkColor}
+                  onPress={() => handleNodePress(node)}
+                  isLast={index === bonusNodes.length - 1}
+                />
+              ))}
+            </View>
+          </View>
+        ) : null}
+
+        {/* Completed archived lessons kept viewable in history */}
+        {archivedNodes.length > 0 ? (
+          <View style={styles.extraSection}>
+            <View style={styles.unitHeader}>
+              <View style={[styles.unitPill, { backgroundColor: Colors.surfaceMuted }]}>
+                <Text style={styles.unitText}>
+                  COMPLETED HISTORY ({archivedNodes.length})
+                </Text>
+              </View>
+              <Text style={styles.unitDesc}>
+                Previously completed lessons that are archived can still be opened and reviewed here.
+              </Text>
+            </View>
+            <View style={styles.nodesList}>
+              {archivedNodes.map((node, index) => (
+                <LearningPathNode
+                  key={`archived_${node.id}`}
+                  node={node}
+                  subjectColor={currentSubject.color}
+                  darkColor={currentSubject.darkColor}
+                  onPress={() => handleNodePress(node)}
+                  isLast={index === archivedNodes.length - 1}
+                />
+              ))}
+            </View>
+          </View>
+        ) : null}
       </ScrollView>
     </SafeAreaView>
   );
@@ -372,6 +512,38 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: 16,
     paddingBottom: 32,
+  },
+  newContentBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: Colors.lavenderLight,
+    borderRadius: Radius.xl,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginBottom: 14,
+    gap: 10,
+  },
+  newContentBannerText: {
+    ...Typography.caption,
+    color: Colors.ink,
+    fontWeight: '700',
+  },
+  newContentRefreshBtn: {
+    backgroundColor: Colors.ink,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: Radius.full,
+  },
+  newContentRefreshText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  extraSection: {
+    marginTop: 18,
   },
   headerLevelBadge: {
     paddingHorizontal: 10,

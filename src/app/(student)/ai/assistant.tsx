@@ -18,7 +18,17 @@ import { Colors, FontFamily, Radius, Typography } from '../../../constants/theme
 import { Header } from '../../../components/navigation/Header';
 import { useAuth } from '../../../context/AuthContext';
 import { useAccessibility } from '../../../context/AccessibilityContext';
+import { useIsOnline } from '../../../hooks/useIsOnline';
 import { aiService, AiChatMessage } from '../../../services/ai/aiService';
+import {
+  formatDisplayDayTime,
+  getLocalDateKey,
+  getLocalTimeKey,
+} from '../../../utils/dateTime';
+import {
+  normalizeSubjectToBackend,
+  resolveCanonicalLessonId,
+} from '../../../utils/learningMappings';
 
 interface InlineSegment {
   text: string;
@@ -149,47 +159,89 @@ interface FailedSendState {
   error: string;
   baseHistory: AiChatMessage[];
   studentMessage: AiChatMessage;
+  conversationId?: string;
 }
 
 export default function AiAssistantScreen() {
-  const params = useLocalSearchParams<{ subject?: string; topic?: string }>();
-  const { user, studentProfile } = useAuth();
+  const params = useLocalSearchParams<{
+    subject?: string;
+    lessonId?: string;
+    topic?: string;
+  }>();
+  const { isLoaded, isSignedIn, user, studentProfile } = useAuth();
+  const userId = user?.id ?? null;
+  const isOnline = useIsOnline();
   const { settings } = useAccessibility();
 
   const [messages, setMessages] = useState<AiChatMessage[]>([]);
+  const [conversationId, setConversationId] = useState<string | undefined>(undefined);
   const [inputText, setInputText] = useState('');
+  const [loadingHistory, setLoadingHistory] = useState(false);
   const [sending, setSending] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const [failedState, setFailedState] = useState<FailedSendState | null>(null);
+  const [clearError, setClearError] = useState<string | null>(null);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
 
   const scrollViewRef = useRef<ScrollView>(null);
 
-  const studentId = user?.id;
-  const learningLevel = studentProfile?.learningLevel || 'BEGINNER';
-  const activeTopic = typeof params.topic === 'string' ? params.topic : undefined;
-  const activeSubject = typeof params.subject === 'string' ? params.subject : undefined;
+  const timezone = studentProfile?.timezone;
+  const activeLessonId =
+    typeof params.lessonId === 'string' && params.lessonId.trim()
+      ? resolveCanonicalLessonId(params.lessonId.trim())
+      : undefined;
+  const activeSubject =
+    typeof params.subject === 'string' && params.subject.trim()
+      ? normalizeSubjectToBackend(params.subject.trim())
+      : undefined;
+  const activeTopic =
+    typeof params.topic === 'string' && params.topic.trim()
+      ? params.topic.trim()
+      : undefined;
 
   useEffect(() => {
     let active = true;
 
-    aiService.getCachedConversationHistory(studentId).then((cached) => {
-      if (active && cached.length > 0) {
-        setMessages(cached);
+    const loadHistory = async () => {
+      if (!isLoaded) return;
+      if (!isSignedIn || !userId) {
+        if (active) {
+          setMessages([]);
+          setConversationId(undefined);
+          setLoadingHistory(false);
+        }
+        return;
       }
-    });
 
-    aiService.getConversationHistory(studentId).then((res) => {
-      if (!active) return;
-      if (res.messages.length > 0) {
-        setMessages(res.messages);
+      setLoadingHistory(true);
+      try {
+        const cached = await aiService.getCachedConversationHistory(userId, activeLessonId);
+        if (active) {
+          setMessages(cached.messages);
+          setConversationId(cached.conversationId);
+        }
+
+        if (isOnline) {
+          const remote = await aiService.getConversationHistory(userId, activeLessonId);
+          if (active && !remote.fromCache) {
+            setMessages(remote.messages);
+            setConversationId(remote.conversationId);
+          }
+        }
+      } finally {
+        if (active) {
+          setLoadingHistory(false);
+        }
       }
-    });
+    };
+
+    void loadHistory();
 
     return () => {
       active = false;
       Speech.stop().catch(() => {});
     };
-  }, [studentId]);
+  }, [isLoaded, isSignedIn, userId, activeLessonId, isOnline]);
 
   const scrollToLatest = useCallback(() => {
     scrollViewRef.current?.scrollToEnd({ animated: !settings.reducedAnimation });
@@ -201,103 +253,155 @@ export default function AiAssistantScreen() {
     return () => clearTimeout(timer);
   }, [messages.length, sending, failedState, scrollToLatest]);
 
+  const sendMessageText = useCallback(
+    async (rawText: string, clearComposer: boolean) => {
+      const cleanText = rawText.trim();
+      if (!cleanText || sending || !isOnline) return;
+
+      const now = new Date();
+      const day = getLocalDateKey(now, timezone);
+      const time = getLocalTimeKey(now, timezone);
+
+      const studentMessage: AiChatMessage = {
+        id: `stu_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        conversationId,
+        sender: 'STUDENT',
+        text: cleanText,
+        subject: activeSubject ?? null,
+        lessonId: activeLessonId ?? null,
+        day,
+        time,
+        timestamp: formatDisplayDayTime({ day, time }, timezone, now),
+        createdAt: now.toISOString(),
+      };
+
+      const baseHistory = [...messages];
+
+      setClearError(null);
+      setFailedState(null);
+      if (clearComposer) {
+        setInputText('');
+      }
+      setMessages([...baseHistory, studentMessage]);
+      setSending(true);
+
+      try {
+        const result = await aiService.sendQuery(cleanText, {
+          context: {
+            studentId: userId ?? undefined,
+            conversationId,
+            subject: activeSubject,
+            lessonId: activeLessonId,
+            topic: activeTopic,
+          },
+          history: baseHistory,
+          studentMessage,
+        });
+
+        if (result.conversationId) {
+          setConversationId(result.conversationId);
+        }
+
+        if (result.error || !result.message) {
+          setFailedState({
+            error: result.error || "Lumina AI couldn't answer right now. Try again.",
+            baseHistory,
+            studentMessage,
+            conversationId: result.conversationId || conversationId,
+          });
+          return;
+        }
+
+        setMessages(result.conversation);
+      } finally {
+        setSending(false);
+      }
+    },
+    [
+      sending,
+      isOnline,
+      timezone,
+      conversationId,
+      activeSubject,
+      activeLessonId,
+      activeTopic,
+      messages,
+      userId,
+    ]
+  );
+
   const handleSend = useCallback(async () => {
-    const cleanText = inputText.trim();
-    if (!cleanText || sending) return;
-
-    const studentMessage: AiChatMessage = {
-      id: `stu_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      sender: 'STUDENT',
-      text: cleanText,
-      subject: activeSubject,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      createdAt: new Date().toISOString(),
-    };
-
-    const baseHistory = [...messages];
-
-    setFailedState(null);
-    setInputText('');
-    setMessages([...baseHistory, studentMessage]);
-    setSending(true);
-
-    const result = await aiService.sendQuery(cleanText, {
-      context: {
-        studentId,
-        learningLevel,
-        subject: activeSubject,
-        topic: activeTopic,
-      },
-      history: baseHistory,
-      studentMessage,
-    });
-
-    setSending(false);
-
-    if (result.error || !result.message) {
-      setFailedState({
-        error:
-          result.error ||
-          'Lumina AI is currently unavailable. Please check your connection and try again.',
-        baseHistory,
-        studentMessage,
-      });
-      return;
-    }
-
-    setMessages(result.conversation);
-  }, [
-    inputText,
-    sending,
-    messages,
-    activeSubject,
-    activeTopic,
-    studentId,
-    learningLevel,
-  ]);
+    await sendMessageText(inputText, true);
+  }, [sendMessageText, inputText]);
 
   const handleRetry = useCallback(async () => {
-    if (!failedState || sending) return;
+    if (!failedState || sending || !isOnline) return;
 
-    const { baseHistory, studentMessage } = failedState;
+    const { baseHistory, studentMessage, conversationId: failedConvId } = failedState;
     setFailedState(null);
     setSending(true);
 
-    const result = await aiService.sendQuery(studentMessage.text, {
-      context: {
-        studentId,
-        learningLevel,
-        subject: activeSubject,
-        topic: activeTopic,
-      },
-      history: baseHistory,
-      studentMessage,
-    });
-
-    setSending(false);
-
-    if (result.error || !result.message) {
-      setFailedState({
-        error:
-          result.error ||
-          'Lumina AI is currently unavailable. Please check your connection and try again.',
-        baseHistory,
+    try {
+      const result = await aiService.sendQuery(studentMessage.text, {
+        context: {
+          studentId: userId ?? undefined,
+          conversationId: failedConvId || conversationId,
+          subject: activeSubject,
+          lessonId: activeLessonId,
+          topic: activeTopic,
+        },
+        history: baseHistory,
         studentMessage,
       });
-      return;
-    }
 
-    setMessages(result.conversation);
-  }, [failedState, sending, studentId, learningLevel, activeSubject, activeTopic]);
+      if (result.conversationId) {
+        setConversationId(result.conversationId);
+      }
+
+      if (result.error || !result.message) {
+        setFailedState({
+          error: result.error || "Lumina AI couldn't answer right now. Try again.",
+          baseHistory,
+          studentMessage,
+          conversationId: result.conversationId || failedConvId || conversationId,
+        });
+        return;
+      }
+
+      setMessages(result.conversation);
+    } finally {
+      setSending(false);
+    }
+  }, [
+    failedState,
+    sending,
+    isOnline,
+    userId,
+    conversationId,
+    activeSubject,
+    activeLessonId,
+    activeTopic,
+  ]);
 
   const handleClear = useCallback(async () => {
-    if (sending) return;
-    await Speech.stop().catch(() => {});
-    setSpeakingMessageId(null);
-    setFailedState(null);
-    await aiService.clearConversation(studentId);
-    setMessages([]);
-  }, [sending, studentId]);
+    if (sending || clearing || !isOnline) return;
+    setClearError(null);
+    setClearing(true);
+    try {
+      await Speech.stop().catch(() => {});
+      setSpeakingMessageId(null);
+      const res = await aiService.clearConversation(userId ?? undefined);
+      if (!res.success) {
+        setClearError(res.error || "Lumina AI couldn't clear your history right now. Try again.");
+        return;
+      }
+      setFailedState(null);
+      setConversationId(undefined);
+      setMessages([]);
+    } finally {
+      setClearing(false);
+    }
+  }, [sending, clearing, isOnline, userId]);
 
   const handleToggleSpeech = useCallback(
     async (msg: AiChatMessage) => {
@@ -329,7 +433,9 @@ export default function AiAssistantScreen() {
     ? Colors.highContrast.textSecondary
     : Colors.textSecondary;
   const bodyFontSize = Math.round(15.5 * settings.textScaleMultiplier);
-  const canSend = inputText.trim().length > 0 && !sending;
+  const labelFontSize = Math.round(12 * settings.textScaleMultiplier);
+  const captionFontSize = Math.round(13 * settings.textScaleMultiplier);
+  const canSend = isOnline && inputText.trim().length > 0 && !sending;
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: bgColor }]} edges={['top', 'bottom']}>
@@ -337,10 +443,11 @@ export default function AiAssistantScreen() {
         title="Lumina AI"
         showBack
         rightAction={
-          messages.length > 0 ? (
+          messages.length > 0 && isOnline ? (
             <Pressable
               onPress={handleClear}
-              style={styles.clearBtn}
+              disabled={sending || clearing}
+              style={[styles.clearBtn, (sending || clearing) && { opacity: 0.5 }]}
               accessibilityRole="button"
               accessibilityLabel="Clear conversation"
             >
@@ -350,11 +457,31 @@ export default function AiAssistantScreen() {
         }
       />
 
+      {!isOnline ? (
+        <View style={styles.offlineNoticeBar} accessibilityRole="text">
+          <Ionicons name="cloud-offline-outline" size={16} color={Colors.textSecondary} />
+          <Text
+            style={[
+              styles.offlineNoticeText,
+              { color: secondaryText, fontSize: captionFontSize },
+            ]}
+          >
+            Lumina AI needs an internet connection.
+          </Text>
+        </View>
+      ) : null}
+
+      {clearError ? (
+        <View style={styles.clearErrorBar}>
+          <Text style={[styles.errorText, { fontSize: captionFontSize }]}>{clearError}</Text>
+        </View>
+      ) : null}
+
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.keyboardContainer}
       >
-        {messages.length === 0 ? (
+        {messages.length === 0 && !loadingHistory ? (
           <View style={styles.emptyContainer}>
             <Text
               style={[
@@ -367,6 +494,24 @@ export default function AiAssistantScreen() {
             >
               Ask your doubts
             </Text>
+          </View>
+        ) : messages.length === 0 && loadingHistory ? (
+          <View style={styles.emptyContainer}>
+            <View style={styles.thinkingRow}>
+              {settings.reducedAnimation ? (
+                <Ionicons name="ellipsis-horizontal" size={18} color={secondaryText} />
+              ) : (
+                <ActivityIndicator size="small" color={textColor} />
+              )}
+              <Text
+                style={[
+                  styles.thinkingText,
+                  { color: secondaryText, fontSize: captionFontSize },
+                ]}
+              >
+                Loading conversation...
+              </Text>
+            </View>
           </View>
         ) : (
           <ScrollView
@@ -401,10 +546,19 @@ export default function AiAssistantScreen() {
               }
 
               const isSpeaking = speakingMessageId === msg.id;
+              const actions =
+                Array.isArray(msg.suggestedActions) && msg.suggestedActions.length > 0
+                  ? msg.suggestedActions
+                  : null;
 
               return (
                 <View key={msg.id} style={styles.aiRow}>
-                  <Text style={[styles.aiSenderLabel, { color: secondaryText }]}>
+                  <Text
+                    style={[
+                      styles.aiSenderLabel,
+                      { color: secondaryText, fontSize: labelFontSize },
+                    ]}
+                  >
                     Lumina AI
                   </Text>
                   <FormattedAiResponse
@@ -425,16 +579,60 @@ export default function AiAssistantScreen() {
                       color={secondaryText}
                     />
                   </Pressable>
+                  {actions ? (
+                    <View style={styles.suggestedActionsWrap}>
+                      {actions.map((act) => (
+                        <Pressable
+                          key={act.id}
+                          onPress={() => {
+                            void sendMessageText(act.label, false);
+                          }}
+                          disabled={!isOnline || sending}
+                          accessibilityRole="button"
+                          accessibilityLabel={act.label}
+                          style={[
+                            styles.suggestedActionChip,
+                            (!isOnline || sending) && { opacity: 0.5 },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.suggestedActionText,
+                              { color: textColor, fontSize: captionFontSize },
+                            ]}
+                          >
+                            {act.label}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  ) : null}
                 </View>
               );
             })}
 
             {sending ? (
               <View style={styles.aiRow}>
-                <Text style={[styles.aiSenderLabel, { color: secondaryText }]}>Lumina AI</Text>
+                <Text
+                  style={[
+                    styles.aiSenderLabel,
+                    { color: secondaryText, fontSize: labelFontSize },
+                  ]}
+                >
+                  Lumina AI
+                </Text>
                 <View style={styles.thinkingRow}>
-                  <ActivityIndicator size="small" color={textColor} />
-                  <Text style={[styles.thinkingText, { color: secondaryText }]}>
+                  {settings.reducedAnimation ? (
+                    <Ionicons name="ellipsis-horizontal" size={18} color={secondaryText} />
+                  ) : (
+                    <ActivityIndicator size="small" color={textColor} />
+                  )}
+                  <Text
+                    style={[
+                      styles.thinkingText,
+                      { color: secondaryText, fontSize: captionFontSize },
+                    ]}
+                  >
                     Thinking...
                   </Text>
                 </View>
@@ -443,15 +641,25 @@ export default function AiAssistantScreen() {
 
             {failedState ? (
               <View style={styles.errorRow}>
-                <Text style={styles.errorText}>{failedState.error}</Text>
+                <Text style={[styles.errorText, { fontSize: captionFontSize }]}>
+                  {failedState.error}
+                </Text>
                 <Pressable
                   onPress={handleRetry}
+                  disabled={!isOnline || sending}
                   accessibilityRole="button"
                   accessibilityLabel="Retry sending question"
-                  style={styles.retryBtn}
+                  style={[styles.retryBtn, (!isOnline || sending) && { opacity: 0.5 }]}
                 >
                   <Ionicons name="refresh" size={14} color="#FFFFFF" />
-                  <Text style={styles.retryText}>Retry</Text>
+                  <Text
+                    style={[
+                      styles.retryText,
+                      { fontSize: Math.round(12 * settings.textScaleMultiplier) },
+                    ]}
+                  >
+                    Retry
+                  </Text>
                 </Pressable>
               </View>
             ) : null}
@@ -480,7 +688,7 @@ export default function AiAssistantScreen() {
                 styles.textInput,
                 {
                   color: textColor,
-                  fontSize: Math.round(15.5 * settings.textScaleMultiplier),
+                  fontSize: bodyFontSize,
                 },
               ]}
             />
@@ -499,7 +707,11 @@ export default function AiAssistantScreen() {
             ]}
           >
             {sending ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
+              settings.reducedAnimation ? (
+                <Ionicons name="ellipsis-horizontal" size={18} color="#FFFFFF" />
+              ) : (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              )
             ) : (
               <Ionicons name="arrow-up" size={20} color="#FFFFFF" />
             )}
@@ -682,5 +894,49 @@ const styles = StyleSheet.create({
   },
   sendBtnDisabled: {
     opacity: 0.35,
+  },
+  offlineNoticeBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 16,
+    marginTop: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  offlineNoticeText: {
+    ...Typography.caption,
+    fontFamily: FontFamily.medium,
+    flex: 1,
+  },
+  clearErrorBar: {
+    marginHorizontal: 16,
+    marginTop: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.redLight,
+  },
+  suggestedActionsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10,
+  },
+  suggestedActionChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  suggestedActionText: {
+    ...Typography.caption,
+    fontFamily: FontFamily.medium,
   },
 });

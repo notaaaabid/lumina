@@ -44,6 +44,7 @@ export default function AssessmentScreen() {
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [results, setResults] = useState<AssessmentResult | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [showExitModal, setShowExitModal] = useState(false);
 
   const { settings } = useAccessibility();
@@ -81,27 +82,43 @@ export default function AssessmentScreen() {
 
   const handleSelectOption = (optId: string) => {
     recordInteraction();
+    if (submitError) setSubmitError(null);
     setAnswers((prev) => ({ ...prev, [currentQ.id]: optId }));
+  };
+
+  const submitOnboardingAnswers = async () => {
+    setSubmitError(null);
+    setIsProcessing(true);
+    await sessionTimeService.endActiveSession();
+    try {
+      const res = await assessmentService.submitOnboardingAssessment(user?.id, answers);
+      setResults(res);
+      void feedbackService.trigger('ASSESSMENT_COMPLETED');
+      showSuccess('Onboarding Assessment Complete! ⭐', 'Your learning level is ready.');
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not save your assessment right now. Please check your connection and try again.';
+      setSubmitError(message);
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   const handleNext = async () => {
     recordInteraction();
     if (currentIdx < questions.length - 1) {
+      if (submitError) setSubmitError(null);
       setCurrentIdx((prev) => prev + 1);
     } else {
-      // Complete onboarding assessment once and persist subject levels + centralized XP rewards
-      setIsProcessing(true);
-      await sessionTimeService.endActiveSession();
-      const res = await assessmentService.submitOnboardingAssessment(user?.id, answers);
-      setIsProcessing(false);
-      setResults(res);
-      void feedbackService.trigger('ASSESSMENT_COMPLETED');
-      showSuccess('Onboarding Assessment Complete! ⭐', 'Your learning level is ready.');
+      await submitOnboardingAnswers();
     }
   };
 
   const handlePrevious = () => {
     recordInteraction();
+    if (submitError) setSubmitError(null);
     if (currentIdx > 0) {
       setCurrentIdx((prev) => prev - 1);
     }
@@ -262,6 +279,30 @@ export default function AssessmentScreen() {
         </View>
       </ScrollView>
 
+      {/* Calm Submission Error + Retry */}
+      {submitError ? (
+        <View style={styles.submitErrorBox} accessibilityRole="alert" accessibilityLiveRegion="polite">
+          <Ionicons
+            name="cloud-offline-outline"
+            size={20}
+            color={Colors.redDark}
+            style={{ marginRight: 10, marginTop: 1 }}
+          />
+          <View style={{ flex: 1, marginRight: 10 }}>
+            <Text style={styles.submitErrorTitle}>Could not save your assessment</Text>
+            <Text style={styles.submitErrorText}>{submitError}</Text>
+          </View>
+          <SecondaryButton
+            title="Retry"
+            onPress={() => {
+              void submitOnboardingAnswers();
+            }}
+            size="small"
+            style={{ width: 84 }}
+          />
+        </View>
+      ) : null}
+
       {/* Bottom Nav Footer */}
       <View style={styles.bottomNav}>
         {currentIdx > 0 ? (
@@ -382,6 +423,28 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     padding: 16,
     backgroundColor: Colors.background,
+  },
+  submitErrorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginHorizontal: 16,
+    marginBottom: 4,
+    padding: 14,
+    borderRadius: Radius.xl,
+    backgroundColor: Colors.redLight,
+    borderWidth: 1.5,
+    borderColor: Colors.redDark,
+    ...Shadows.subtle,
+  },
+  submitErrorTitle: {
+    ...Typography.caption,
+    fontWeight: '700',
+    color: Colors.redDark,
+  },
+  submitErrorText: {
+    ...Typography.small,
+    color: Colors.ink,
+    marginTop: 2,
   },
   centerBox: {
     flex: 1,

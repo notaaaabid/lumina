@@ -21,7 +21,11 @@ import { SecondaryButton } from '../../components/common/SecondaryButton';
 import { HighlightText } from '../../components/common/HighlightText';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { parseClerkError } from '../../utils/clerkErrors';
+import {
+  ACCOUNT_DISABLED_MESSAGE,
+  isAccountDisabledClerkCode,
+  parseClerkError,
+} from '../../utils/clerkErrors';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -140,8 +144,20 @@ export default function LoginScreen() {
         err,
         'Could not log in. Check your email and password and try again.'
       );
-      setFormError(parsed.message);
-      showError(parsed.message);
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        console.warn('[login] Clerk signIn error', {
+          code: parsed.code || null,
+          isAccountDisabled: Boolean(parsed.isAccountDisabled),
+        });
+      }
+      const isDisabled =
+        Boolean(parsed.isAccountDisabled) ||
+        isAccountDisabledClerkCode(parsed.code) ||
+        parsed.message === ACCOUNT_DISABLED_MESSAGE;
+      setFormError(isDisabled ? ACCOUNT_DISABLED_MESSAGE : parsed.message);
+      if (!isDisabled) {
+        showError(parsed.message);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -172,8 +188,17 @@ export default function LoginScreen() {
       setFormError('Verification is still incomplete. Please double-check your code.');
     } catch (err: unknown) {
       const parsed = parseClerkError(err, 'Invalid verification code. Please try again.');
-      setFormError(parsed.message);
-      showError(parsed.message);
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        console.warn('[login] Clerk secondFactor error', { code: parsed.code || null });
+      }
+      const isDisabled =
+        Boolean(parsed.isAccountDisabled) ||
+        isAccountDisabledClerkCode(parsed.code) ||
+        parsed.message === ACCOUNT_DISABLED_MESSAGE;
+      setFormError(isDisabled ? ACCOUNT_DISABLED_MESSAGE : parsed.message);
+      if (!isDisabled) {
+        showError(parsed.message);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -208,14 +233,27 @@ export default function LoginScreen() {
       );
     } catch (err: unknown) {
       const parsed = parseClerkError(err, 'Google authentication could not complete.');
-      setFormError(parsed.message);
-      showError(parsed.message);
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        console.warn('[login] Clerk SSO error', {
+          code: parsed.code || null,
+          isAccountDisabled: Boolean(parsed.isAccountDisabled),
+        });
+      }
+      const isDisabled =
+        Boolean(parsed.isAccountDisabled) ||
+        isAccountDisabledClerkCode(parsed.code) ||
+        parsed.message === ACCOUNT_DISABLED_MESSAGE;
+      setFormError(isDisabled ? ACCOUNT_DISABLED_MESSAGE : parsed.message);
+      if (!isDisabled) {
+        showError(parsed.message);
+      }
     } finally {
       setSsoSubmitting(false);
     }
   };
 
   const activeAlert = adminBlockedMessage || formError;
+  const isCalmDisabledAlert = activeAlert === ACCOUNT_DISABLED_MESSAGE;
 
   return (
     <SafeAreaView style={styles.container}>
@@ -259,14 +297,19 @@ export default function LoginScreen() {
           {/* Form Fields */}
           <View style={styles.formCard}>
             {activeAlert ? (
-              <View style={styles.alertBox} accessibilityLiveRegion="polite">
+              <View
+                style={isCalmDisabledAlert ? styles.calmAlertBox : styles.alertBox}
+                accessibilityLiveRegion="polite"
+              >
                 <Ionicons
                   name="information-circle-outline"
                   size={18}
-                  color={Colors.redDark}
+                  color={isCalmDisabledAlert ? Colors.ink : Colors.redDark}
                   style={{ marginRight: 8, marginTop: 1 }}
                 />
-                <Text style={styles.alertText}>{activeAlert}</Text>
+                <Text style={isCalmDisabledAlert ? styles.calmAlertText : styles.alertText}>
+                  {activeAlert}
+                </Text>
               </View>
             ) : null}
 
@@ -469,6 +512,22 @@ const styles = StyleSheet.create({
   alertText: {
     ...Typography.caption,
     color: Colors.redDark,
+    flex: 1,
+    lineHeight: 19,
+  },
+  calmAlertBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    backgroundColor: Colors.lavenderLight,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radius.md,
+    padding: 12,
+    marginBottom: 14,
+  },
+  calmAlertText: {
+    ...Typography.caption,
+    color: Colors.ink,
     flex: 1,
     lineHeight: 19,
   },

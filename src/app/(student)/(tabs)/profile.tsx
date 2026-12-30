@@ -13,8 +13,11 @@ import { Colors, Radius, Typography, Shadows } from '../../../constants/theme';
 import { Header } from '../../../components/navigation/Header';
 import { SecondaryButton } from '../../../components/common/SecondaryButton';
 import { ConfirmationModal } from '../../../components/common/ConfirmationModal';
+import { SyncStatusChip } from '../../../components/common/SyncStatusChip';
 import { useAuth } from '../../../context/AuthContext';
 import { useAccessibility } from '../../../context/AccessibilityContext';
+import { useOffline } from '../../../context/OfflineContext';
+import { useIsOnline } from '../../../hooks/useIsOnline';
 import {
   getEffectiveStreakCount,
   learningService,
@@ -27,6 +30,8 @@ import { Achievement, StudentAssignment } from '../../../types';
 
 export default function StudentProfileScreen() {
   const { user, studentProfile, refreshSessionFromBackend, logout } = useAuth();
+  const isOnline = useIsOnline();
+  const { status: offlineStatus } = useOffline();
   const {
     settings,
     toggleSoundEffects,
@@ -98,6 +103,12 @@ export default function StudentProfileScreen() {
               </Text>
             </View>
           </View>
+
+          {!isOnline || offlineStatus.failedPermanentCount > 0 ? (
+            <View style={{ marginTop: 10 }}>
+              <SyncStatusChip showFailedRetry />
+            </View>
+          ) : null}
 
           <View style={styles.statsStrip}>
             <View style={styles.statCol}>

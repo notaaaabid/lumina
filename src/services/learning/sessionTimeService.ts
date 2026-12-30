@@ -1,17 +1,32 @@
 // ============================================================================
 // LUMINA ACTIVE LEARNING DURATION & WEEKLY ANALYTICS SERVICE
 // Serialized start/pause/resume/end session tracker + Sun-Sat local-date aggregation
+// + offline-first outbox enqueue (60s active throttle, background, end) & summary merge.
 // ============================================================================
 
 import { LearningActivitySession, SubjectId, XPTransaction } from '../../types';
 import { getItem, removeItem, setItem, StorageKeys } from '../../lib/storage';
-import { request } from '../../lib/apiClient';
 import { authService } from '../auth/authService';
 import { DEFAULT_TIMEZONE, getLocalDateKey, resolveTimezone } from '../rewards/xpService';
+import {
+  extractDayAndTime,
+  formatIsoWithOffset,
+  getLocalTimeKey,
+} from '../../utils/dateTime';
+import { syncEngine } from '../sync/syncEngine';
+import { contentService } from './contentService';
+import {
+  BackendSubject,
+  resolveCanonicalLessonId,
+  toBackendSubject,
+} from '../../utils/learningMappings';
 
 const IDLE_TIMEOUT_MS = 120 * 1000; // Pause if no interaction for 2 minutes
 const HEARTBEAT_INTERVAL_MS = 15 * 1000; // Bounded recovery window for crash/force-quit
+const ACTIVE_UPLOAD_THROTTLE_MS = 60 * 1000; // Throttle active session outbox enqueue
 const MAX_SINGLE_SEGMENT_SECONDS = 4 * 60 * 60; // Sanity cap against system clock jumps
+const SESSION_SYNC_STORAGE_KEY = '@lumina_learning_sessions_sync_v1';
+const SESSION_CONTEXT_REPAIR_FLAG_KEY = '@lumina_learning_session_context_repaired_v1';
 
 export interface ActiveSessionCheckpoint {
   sessionId: string;
@@ -19,10 +34,46 @@ export interface ActiveSessionCheckpoint {
   activityType: LearningActivitySession['activityType'];
   referenceId: string;
   subjectId?: SubjectId;
+  subject: BackendSubject | null;
+  lessonId: string | null;
+  lessonTitle: string | null;
   startedAtMs: number;
   lastHeartbeatMs: number;
   lastInteractionMs: number;
   timezone: string;
+}
+
+function resolveLessonSessionContext(params: {
+  activityType: LearningActivitySession['activityType'];
+  referenceId: string;
+  subjectId?: SubjectId;
+  lessonId?: string | null;
+}): {
+  subject: BackendSubject | null;
+  lessonId: string | null;
+  lessonTitle: string | null;
+} {
+  if (params.activityType !== 'LESSON') {
+    return { subject: null, lessonId: null, lessonTitle: null };
+  }
+
+  const rawId = params.lessonId || params.referenceId;
+  const canonicalId = rawId ? resolveCanonicalLessonId(rawId) : '';
+  if (!canonicalId) {
+    return {
+      subject: params.subjectId ? toBackendSubject(params.subjectId) : null,
+      lessonId: null,
+      lessonTitle: null,
+    };
+  }
+
+  const catalogLesson = contentService.getLessonSync(canonicalId);
+  const resolvedSubjectId = catalogLesson?.subjectId || params.subjectId;
+  return {
+    subject: resolvedSubjectId ? toBackendSubject(resolvedSubjectId) : null,
+    lessonId: canonicalId,
+    lessonTitle: catalogLesson?.title ?? null,
+  };
 }
 
 export interface DailyLearningStat {
@@ -30,12 +81,19 @@ export interface DailyLearningStat {
   day: string; // Sun..Sat
   fullDateLabel: string; // e.g. 'Thu, Dec 10'
   xp: number;
+  activeSeconds: number;
   durationSeconds: number;
   minutes: number;
   isToday: boolean;
 }
 
+interface UserSessionSyncMeta {
+  unsyncedIds: string[];
+  serverSummaryByDay: Record<string, number>;
+}
+
 type SessionStore = Record<string, LearningActivitySession[]>;
+type SessionSyncStore = Record<string, UserSessionSyncMeta>;
 
 function shiftCalendarDateKey(dateKey: string, deltaDays: number): string {
   const [y, m, d] = dateKey.split('-').map(Number);
@@ -95,6 +153,9 @@ class SessionTimeService {
   private hasRecoveredOrphan = false;
   private opQueue: Promise<any> = Promise.resolve();
   private listeners = new Set<() => void>();
+  private lastThrottledUploadMs = 0;
+  private uploadedInFlightIds = new Set<string>();
+  private repairedContextUsers = new Set<string>();
 
   private runExclusive<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.opQueue.then(fn, fn);
@@ -127,25 +188,104 @@ class SessionTimeService {
     return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   }
 
+  private async readSyncStore(): Promise<SessionSyncStore> {
+    const raw = await getItem<SessionSyncStore | null>(SESSION_SYNC_STORAGE_KEY, null);
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  }
+
+  private async readUserSyncMeta(userId: string): Promise<UserSessionSyncMeta> {
+    const all = await this.readSyncStore();
+    const entry = all[userId];
+    if (!entry || typeof entry !== 'object') {
+      return { unsyncedIds: [], serverSummaryByDay: {} };
+    }
+    return {
+      unsyncedIds: Array.isArray(entry.unsyncedIds) ? entry.unsyncedIds : [],
+      serverSummaryByDay:
+        entry.serverSummaryByDay && typeof entry.serverSummaryByDay === 'object'
+          ? entry.serverSummaryByDay
+          : {},
+    };
+  }
+
+  private async writeUserSyncMeta(userId: string, meta: UserSessionSyncMeta): Promise<void> {
+    const all = await this.readSyncStore();
+    await setItem(SESSION_SYNC_STORAGE_KEY, {
+      ...all,
+      [userId]: {
+        unsyncedIds: Array.from(new Set(meta.unsyncedIds)).slice(0, 500),
+        serverSummaryByDay: meta.serverSummaryByDay || {},
+      },
+    });
+  }
+
+  private enqueueSessionOp(record: {
+    id: string;
+    userId: string;
+    startedAt: string;
+    endedAt: string | null;
+    activeSeconds: number;
+    day: string;
+    subject: BackendSubject | null;
+    lessonId: string | null;
+    lessonTitle: string | null;
+  }): void {
+    void syncEngine.enqueueAndSchedule(record.userId, {
+      type: 'LEARNING_SESSION_UPSERT',
+      idempotencyKey: record.id,
+      payload: {
+        id: record.id,
+        startedAt: record.startedAt,
+        ...(record.endedAt ? { endedAt: record.endedAt } : {}),
+        activeSeconds: Math.min(86400, Math.max(0, Math.round(record.activeSeconds))),
+        day: record.day,
+        ...(record.subject ? { subject: record.subject } : {}),
+        ...(record.lessonId ? { lessonId: record.lessonId } : {}),
+        ...(record.lessonTitle ? { lessonTitle: record.lessonTitle } : {}),
+      },
+      clientTime: record.endedAt || formatIsoWithOffset(new Date()),
+    });
+  }
+
   private async persistSessionRecord(record: LearningActivitySession): Promise<void> {
-    if (record.durationSeconds <= 0) return;
+    const activeSec = record.activeSeconds ?? record.durationSeconds ?? 0;
+    if (activeSec <= 0) return;
 
     const store = await this.readSessionsStore();
     const existing = store[record.userId] || [];
     if (existing.some((s) => s.id === record.id)) return;
 
-    store[record.userId] = [record, ...existing].slice(0, 500);
+    const ctx = resolveLessonSessionContext({
+      activityType: record.activityType,
+      referenceId: record.referenceId,
+      subjectId: record.subjectId,
+      lessonId: record.lessonId,
+    });
+    const normalizedRecord: LearningActivitySession = {
+      ...record,
+      activeSeconds: activeSec,
+      durationSeconds: activeSec,
+      day: record.day || record.dateKey,
+      subject: ctx.subject,
+      lessonId: ctx.lessonId,
+      lessonTitle: ctx.lessonTitle,
+    };
+
+    store[record.userId] = [normalizedRecord, ...existing].slice(0, 500);
     await setItem(StorageKeys.LEARNING_SESSIONS, store);
     this.notifyListeners();
 
-    // Non-blocking backend sync prepared for future FastAPI/database integration
-    const token = authService.getCurrentSession()?.token;
-    void request('/learning/sessions', {
-      method: 'POST',
-      body: record,
-      token,
-      timeoutMs: 2500,
-    }).catch(() => {});
+    this.enqueueSessionOp({
+      id: normalizedRecord.id,
+      userId: normalizedRecord.userId,
+      startedAt: normalizedRecord.startedAt,
+      endedAt: normalizedRecord.endedAt,
+      activeSeconds: activeSec,
+      day: normalizedRecord.day || normalizedRecord.dateKey,
+      subject: ctx.subject,
+      lessonId: ctx.lessonId,
+      lessonTitle: ctx.lessonTitle,
+    });
   }
 
   private async splitAndSaveSpan(params: {
@@ -154,14 +294,32 @@ class SessionTimeService {
     activityType: LearningActivitySession['activityType'];
     referenceId: string;
     subjectId?: SubjectId;
+    subject?: BackendSubject | null;
+    lessonId?: string | null;
+    lessonTitle?: string | null;
     startMs: number;
     endMs: number;
     timezone: string;
   }): Promise<void> {
-    const { baseId, userId, activityType, referenceId, subjectId, startMs, endMs, timezone } =
-      params;
+    const {
+      baseId,
+      userId,
+      activityType,
+      referenceId,
+      subjectId,
+      startMs,
+      endMs,
+      timezone,
+    } = params;
     const elapsedMs = endMs - startMs;
     if (elapsedMs < 500) return;
+
+    const ctx = resolveLessonSessionContext({
+      activityType,
+      referenceId,
+      subjectId,
+      lessonId: params.lessonId,
+    });
 
     const rawSeconds = Math.max(1, Math.round(elapsedMs / 1000));
     const cappedEndMs =
@@ -174,22 +332,32 @@ class SessionTimeService {
     const endKey = getLocalDateKey(new Date(cappedEndMs), tz);
 
     if (startKey === endKey) {
+      const startDt = new Date(startMs);
+      const endDt = new Date(cappedEndMs);
+      const activeSec = Math.max(1, Math.round((cappedEndMs - startMs) / 1000));
       await this.persistSessionRecord({
         id: baseId,
         userId,
         activityType,
         referenceId,
         subjectId,
-        startedAt: new Date(startMs).toISOString(),
-        endedAt: new Date(cappedEndMs).toISOString(),
-        durationSeconds: Math.max(1, Math.round((cappedEndMs - startMs) / 1000)),
+        subject: ctx.subject,
+        lessonId: ctx.lessonId,
+        lessonTitle: ctx.lessonTitle,
+        startedAt: formatIsoWithOffset(startDt, tz),
+        endedAt: formatIsoWithOffset(endDt, tz),
+        startTime: getLocalTimeKey(startDt, tz),
+        endTime: getLocalTimeKey(endDt, tz),
+        activeSeconds: activeSec,
+        durationSeconds: activeSec,
         dateKey: startKey,
+        day: startKey,
         timezone: tz,
       });
       return;
     }
 
-    // Crossed local midnight: split cleanly at the midnight boundary
+    // Crossed local midnight: step cleanly into the first second of endKey
     let boundaryMs = startMs;
     const stepMs = 60 * 1000;
     while (boundaryMs + stepMs < cappedEndMs) {
@@ -198,39 +366,58 @@ class SessionTimeService {
       }
       boundaryMs += stepMs;
     }
-    while (boundaryMs + 1000 < cappedEndMs) {
-      if (getLocalDateKey(new Date(boundaryMs + 1000), tz) !== startKey) {
-        break;
-      }
+    while (boundaryMs < cappedEndMs && getLocalDateKey(new Date(boundaryMs), tz) === startKey) {
       boundaryMs += 1000;
+    }
+    if (boundaryMs > cappedEndMs) {
+      boundaryMs = cappedEndMs;
     }
 
     const firstPartSec = Math.max(1, Math.round((boundaryMs - startMs) / 1000));
     const secondPartSec = Math.max(1, Math.round((cappedEndMs - boundaryMs) / 1000));
+    const firstId = this.uploadedInFlightIds.has(baseId) ? baseId : `${baseId}_d1`;
+    const secondId = `${baseId}_d2`;
+    const startDt = new Date(startMs);
+    const boundaryDt = new Date(boundaryMs);
+    const endDt = new Date(cappedEndMs);
 
     await this.persistSessionRecord({
-      id: `${baseId}_d1`,
+      id: firstId,
       userId,
       activityType,
       referenceId,
       subjectId,
-      startedAt: new Date(startMs).toISOString(),
-      endedAt: new Date(boundaryMs).toISOString(),
+      subject: ctx.subject,
+      lessonId: ctx.lessonId,
+      lessonTitle: ctx.lessonTitle,
+      startedAt: formatIsoWithOffset(startDt, tz),
+      endedAt: formatIsoWithOffset(boundaryDt, tz),
+      startTime: getLocalTimeKey(startDt, tz),
+      endTime: getLocalTimeKey(boundaryDt, tz),
+      activeSeconds: firstPartSec,
       durationSeconds: firstPartSec,
       dateKey: startKey,
+      day: startKey,
       timezone: tz,
     });
 
     await this.persistSessionRecord({
-      id: `${baseId}_d2`,
+      id: secondId,
       userId,
       activityType,
       referenceId,
       subjectId,
-      startedAt: new Date(boundaryMs).toISOString(),
-      endedAt: new Date(cappedEndMs).toISOString(),
+      subject: ctx.subject,
+      lessonId: ctx.lessonId,
+      lessonTitle: ctx.lessonTitle,
+      startedAt: formatIsoWithOffset(boundaryDt, tz),
+      endedAt: formatIsoWithOffset(endDt, tz),
+      startTime: getLocalTimeKey(boundaryDt, tz),
+      endTime: getLocalTimeKey(endDt, tz),
+      activeSeconds: secondPartSec,
       durationSeconds: secondPartSec,
       dateKey: endKey,
+      day: endKey,
       timezone: tz,
     });
   }
@@ -258,6 +445,9 @@ class SessionTimeService {
         activityType: saved.activityType,
         referenceId: saved.referenceId,
         subjectId: saved.subjectId,
+        subject: saved.subject,
+        lessonId: saved.lessonId,
+        lessonTitle: saved.lessonTitle,
         startMs: saved.startedAtMs,
         endMs: maxValidEndMs,
         timezone: saved.timezone,
@@ -288,11 +478,16 @@ class SessionTimeService {
         activityType: active.activityType,
         referenceId: active.referenceId,
         subjectId: active.subjectId,
+        subject: active.subject,
+        lessonId: active.lessonId,
+        lessonTitle: active.lessonTitle,
         startMs: active.startedAtMs,
         endMs: boundedEnd,
         timezone: active.timezone,
       });
     }
+
+    this.uploadedInFlightIds.delete(active.sessionId);
   }
 
   async startActiveSession(params: {
@@ -300,6 +495,8 @@ class SessionTimeService {
     activityType: LearningActivitySession['activityType'];
     referenceId: string;
     subjectId?: SubjectId;
+    lessonId?: string;
+    lessonTitle?: string;
     timezone?: string;
   }): Promise<void> {
     return this.runExclusive(async () => {
@@ -309,12 +506,27 @@ class SessionTimeService {
       const userId = params.userId || session?.user?.id;
       if (!userId || session?.user?.role !== 'STUDENT') return;
 
+      const ctx = resolveLessonSessionContext({
+        activityType: params.activityType,
+        referenceId: params.referenceId,
+        subjectId: params.subjectId,
+        lessonId: params.lessonId,
+      });
+
       if (this.activeCheckpoint) {
-        if (
+        const sameTarget =
           this.activeCheckpoint.userId === userId &&
-          this.activeCheckpoint.referenceId === params.referenceId &&
-          this.activeCheckpoint.activityType === params.activityType
-        ) {
+          this.activeCheckpoint.referenceId === (ctx.lessonId || params.referenceId) &&
+          this.activeCheckpoint.activityType === params.activityType;
+
+        if (sameTarget) {
+          this.activeCheckpoint = {
+            ...this.activeCheckpoint,
+            subjectId: params.subjectId ?? this.activeCheckpoint.subjectId,
+            subject: ctx.subject,
+            lessonId: ctx.lessonId,
+            lessonTitle: ctx.lessonTitle,
+          };
           await this.recordInteractionUnlocked();
           return;
         }
@@ -327,8 +539,11 @@ class SessionTimeService {
         sessionId: `lsess_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
         userId,
         activityType: params.activityType,
-        referenceId: params.referenceId,
+        referenceId: ctx.lessonId || params.referenceId,
         subjectId: params.subjectId,
+        subject: ctx.subject,
+        lessonId: ctx.lessonId,
+        lessonTitle: ctx.lessonTitle,
         startedAtMs: nowMs,
         lastHeartbeatMs: nowMs,
         lastInteractionMs: nowMs,
@@ -336,7 +551,48 @@ class SessionTimeService {
       };
 
       this.activeCheckpoint = checkpoint;
+      this.lastThrottledUploadMs = nowMs;
       await setItem(StorageKeys.ACTIVE_LEARNING_CHECKPOINT, checkpoint);
+    });
+  }
+
+  /**
+   * Updates the current lesson context (subject enum, canonical lessonId, and catalog lessonTitle)
+   * on an active learning session when the student opens a lesson or switches to another lesson.
+   */
+  async setCurrentLessonContext(params: {
+    userId?: string;
+    lessonId?: string | null;
+    subjectId?: SubjectId;
+  } | null): Promise<void> {
+    return this.runExclusive(async () => {
+      if (!this.activeCheckpoint) return;
+      if (params?.userId && this.activeCheckpoint.userId !== params.userId) return;
+
+      if (!params || !params.lessonId) {
+        this.activeCheckpoint = {
+          ...this.activeCheckpoint,
+          subject: null,
+          lessonId: null,
+          lessonTitle: null,
+        };
+      } else {
+        const ctx = resolveLessonSessionContext({
+          activityType: 'LESSON',
+          referenceId: params.lessonId,
+          subjectId: params.subjectId,
+          lessonId: params.lessonId,
+        });
+        this.activeCheckpoint = {
+          ...this.activeCheckpoint,
+          referenceId: ctx.lessonId || this.activeCheckpoint.referenceId,
+          subjectId: params.subjectId ?? this.activeCheckpoint.subjectId,
+          subject: ctx.subject,
+          lessonId: ctx.lessonId,
+          lessonTitle: ctx.lessonTitle,
+        };
+      }
+      await setItem(StorageKeys.ACTIVE_LEARNING_CHECKPOINT, this.activeCheckpoint);
     });
   }
 
@@ -366,6 +622,8 @@ class SessionTimeService {
         });
       }
 
+      this.uploadedInFlightIds.delete(stale.sessionId);
+
       const resumed: ActiveSessionCheckpoint = {
         ...stale,
         sessionId: `lsess_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
@@ -374,6 +632,7 @@ class SessionTimeService {
         lastInteractionMs: nowMs,
       };
       this.activeCheckpoint = resumed;
+      this.lastThrottledUploadMs = nowMs;
       await setItem(StorageKeys.ACTIVE_LEARNING_CHECKPOINT, resumed);
       return;
     }
@@ -407,6 +666,102 @@ class SessionTimeService {
         lastHeartbeatMs: nowMs,
       };
       await setItem(StorageKeys.ACTIVE_LEARNING_CHECKPOINT, this.activeCheckpoint);
+
+      // Throttled enqueue while active: at most once every 60s
+      if (nowMs - this.lastThrottledUploadMs >= ACTIVE_UPLOAD_THROTTLE_MS) {
+        this.lastThrottledUploadMs = nowMs;
+        const cp = this.activeCheckpoint;
+        const tz = resolveTimezone(cp.timezone);
+        const day = getLocalDateKey(new Date(cp.startedAtMs), tz);
+        const activeSeconds = Math.max(1, Math.round((nowMs - cp.startedAtMs) / 1000));
+        const ctx = resolveLessonSessionContext({
+          activityType: cp.activityType,
+          referenceId: cp.referenceId,
+          subjectId: cp.subjectId,
+          lessonId: cp.lessonId,
+        });
+        this.uploadedInFlightIds.add(cp.sessionId);
+        const startDt = new Date(cp.startedAtMs);
+        this.enqueueSessionOp({
+          id: cp.sessionId,
+          userId: cp.userId,
+          startedAt: formatIsoWithOffset(startDt, tz),
+          endedAt: null,
+          activeSeconds,
+          day,
+          subject: ctx.subject,
+          lessonId: ctx.lessonId,
+          lessonTitle: ctx.lessonTitle,
+        });
+      }
+    });
+  }
+
+  async runOneTimeSessionContextRepair(userId: string): Promise<void> {
+    if (!userId || this.repairedContextUsers.has(userId)) return;
+
+    const flagStore = await getItem<Record<string, boolean>>(
+      SESSION_CONTEXT_REPAIR_FLAG_KEY,
+      {}
+    );
+    if (flagStore?.[userId]) {
+      this.repairedContextUsers.add(userId);
+      return;
+    }
+
+    // Set guards before enqueueing so retries/re-renders never loop
+    this.repairedContextUsers.add(userId);
+    await setItem(SESSION_CONTEXT_REPAIR_FLAG_KEY, {
+      ...(flagStore && typeof flagStore === 'object' ? flagStore : {}),
+      [userId]: true,
+    });
+
+    await this.runExclusive(async () => {
+      const store = await this.readSessionsStore();
+      const list = store[userId] || [];
+      if (list.length === 0) return;
+
+      let changed = false;
+      const updatedList = list.map((sess) => {
+        const needsRepair =
+          sess.activityType === 'LESSON' &&
+          (sess.subject === undefined || !sess.lessonId || !sess.lessonTitle);
+        if (!needsRepair && sess.subject !== undefined && sess.lessonId !== undefined) {
+          return sess;
+        }
+
+        const ctx = resolveLessonSessionContext({
+          activityType: sess.activityType,
+          referenceId: sess.referenceId,
+          subjectId: sess.subjectId,
+          lessonId: sess.lessonId,
+        });
+
+        changed = true;
+        this.enqueueSessionOp({
+          id: sess.id,
+          userId: sess.userId,
+          startedAt: sess.startedAt,
+          endedAt: sess.endedAt,
+          activeSeconds: sess.activeSeconds ?? sess.durationSeconds,
+          day: sess.day || sess.dateKey,
+          subject: ctx.subject,
+          lessonId: ctx.lessonId,
+          lessonTitle: ctx.lessonTitle,
+        });
+
+        return {
+          ...sess,
+          subject: ctx.subject,
+          lessonId: ctx.lessonId,
+          lessonTitle: ctx.lessonTitle,
+        };
+      });
+
+      if (changed) {
+        store[userId] = updatedList;
+        await setItem(StorageKeys.LEARNING_SESSIONS, store);
+      }
     });
   }
 
@@ -426,43 +781,63 @@ class SessionTimeService {
     return this.activeCheckpoint !== null;
   }
 
-  async getRecordedSessions(userId?: string): Promise<LearningActivitySession[]> {
+  async mergeServerSummary(
+    userId: string,
+    days: { day: string; totalActiveSeconds: number; sessionCount: number }[]
+  ): Promise<void> {
+    if (!userId || !Array.isArray(days)) return;
+    const nextMap: Record<string, number> = {};
+    for (const item of days) {
+      if (item?.day && typeof item.totalActiveSeconds === 'number') {
+        nextMap[item.day] = Math.max(0, Math.round(item.totalActiveSeconds));
+      }
+    }
+
+    await this.runExclusive(async () => {
+      const meta = await this.readUserSyncMeta(userId);
+      await this.writeUserSyncMeta(userId, {
+        ...meta,
+        serverSummaryByDay: {
+          ...meta.serverSummaryByDay,
+          ...nextMap,
+        },
+      });
+      this.notifyListeners();
+    });
+  }
+
+  async getServerSummaryByDay(userId?: string): Promise<Record<string, number>> {
+    if (!userId) return {};
+    const meta = await this.readUserSyncMeta(userId);
+    return meta.serverSummaryByDay;
+  }
+
+  async getRecordedSessions(userId?: string, _timezone?: string): Promise<LearningActivitySession[]> {
     return this.runExclusive(async () => {
       await this.recoverOrphanedSessionUnlocked();
       if (!userId) return [];
-
       const store = await this.readSessionsStore();
-      const localSessions = store[userId] || [];
-
-      const token = authService.getCurrentSession()?.token;
-      const apiRes = await request<LearningActivitySession[]>(
-        `/learning/sessions?userId=${encodeURIComponent(userId)}`,
-        { method: 'GET', token, timeoutMs: 2500 }
-      );
-
-      if (!apiRes.error && Array.isArray(apiRes.data) && apiRes.data.length > 0) {
-        const mergedById = new Map<string, LearningActivitySession>();
-        for (const s of localSessions) {
-          if (s?.id) mergedById.set(s.id, s);
-        }
-        for (const s of apiRes.data) {
-          if (s?.id) mergedById.set(s.id, s);
-        }
-        return Array.from(mergedById.values());
-      }
-
-      return localSessions;
+      return store[userId] || [];
     });
+  }
+
+  async syncOnSignIn(_userId?: string, _timezone?: string): Promise<void> {
+    // Handled centrally by syncEngine pull/merge
+  }
+
+  async retryUnsyncedOnceForAppStart(_userId?: string): Promise<void> {
+    // Handled centrally by syncEngine outbox push
   }
 
   /**
    * Builds the fixed Sunday-to-Saturday 7-day dataset for the student's current
    * calendar week in their configured local timezone using strictly recorded XP
-   * transactions and active learning sessions.
+   * transactions and active learning sessions merged with server daily summaries.
    */
   buildWeeklySevenDayStats(params: {
     transactions: XPTransaction[];
     sessions: LearningActivitySession[];
+    serverSummaryByDay?: Record<string, number>;
     timezone?: string;
     now?: Date;
   }): {
@@ -484,7 +859,6 @@ class SessionTimeService {
       dateKeys.push(shiftCalendarDateKey(sundayDateKey, offset));
     }
 
-    // Deduplicate XP transactions by id and referenceKey
     const xpByDay: Record<string, number> = {};
     const seenIds = new Set<string>();
     const seenRefs = new Set<string>();
@@ -500,43 +874,50 @@ class SessionTimeService {
         seenRefs.add(refKey);
       }
 
-      const parsedDate = new Date(tx.createdAt);
-      if (Number.isNaN(parsedDate.getTime())) continue;
-      const txDayKey = getLocalDateKey(parsedDate, tz);
+      const { day: txDayKey } = extractDayAndTime(
+        { day: tx.day, time: tx.time, iso: tx.createdAt },
+        tz
+      );
+      if (!txDayKey) continue;
       xpByDay[txDayKey] = (xpByDay[txDayKey] || 0) + tx.amount;
     }
 
-    // Sum active learning seconds per local calendar date
-    const secondsByDay: Record<string, number> = {};
+    const localSecondsByDay: Record<string, number> = {};
     const seenSessionIds = new Set<string>();
 
     for (const sess of params.sessions) {
-      if (!sess || sess.durationSeconds <= 0) continue;
+      const secs = sess?.activeSeconds ?? sess?.durationSeconds ?? 0;
+      if (!sess || secs <= 0) continue;
       if (seenSessionIds.has(sess.id)) continue;
       seenSessionIds.add(sess.id);
 
-      const started = new Date(sess.startedAt);
-      const sessDayKey = !Number.isNaN(started.getTime())
-        ? getLocalDateKey(started, tz)
-        : sess.dateKey;
-      secondsByDay[sessDayKey] = (secondsByDay[sessDayKey] || 0) + sess.durationSeconds;
+      const { day: sessDayKey } = extractDayAndTime(
+        {
+          day: sess.day || sess.dateKey,
+          time: sess.startTime,
+          iso: sess.startedAt,
+        },
+        tz
+      );
+      if (!sessDayKey) continue;
+      localSecondsByDay[sessDayKey] = (localSecondsByDay[sessDayKey] || 0) + secs;
     }
 
     let totalWeekSeconds = 0;
-    const dateKeySet = new Set(dateKeys);
-    for (const key of dateKeySet) {
-      totalWeekSeconds += secondsByDay[key] || 0;
-    }
-
     const days: DailyLearningStat[] = dateKeys.map((dateKey) => {
-      const durationSeconds = secondsByDay[dateKey] || 0;
+      const localDaySeconds = localSecondsByDay[dateKey] || 0;
+      const serverDaySeconds = params.serverSummaryByDay?.[dateKey] || 0;
+      const activeSeconds = Math.max(localDaySeconds, serverDaySeconds);
+      totalWeekSeconds += activeSeconds;
+
       return {
         dateKey,
         day: formatWeekdayShort(dateKey),
         fullDateLabel: formatReadableDate(dateKey),
         xp: xpByDay[dateKey] || 0,
-        durationSeconds,
-        minutes: durationSeconds > 0 ? Math.round(durationSeconds / 60) : 0,
+        activeSeconds,
+        durationSeconds: activeSeconds,
+        minutes: activeSeconds > 0 ? Math.round(activeSeconds / 60) : 0,
         isToday: dateKey === todayDateKey,
       };
     });
@@ -550,3 +931,10 @@ class SessionTimeService {
 }
 
 export const sessionTimeService = new SessionTimeService();
+
+syncEngine.registerMergeAdapter('sessions', async (pull) => {
+  if (pull.sessionSummaryDays) {
+    await sessionTimeService.mergeServerSummary(pull.userId, pull.sessionSummaryDays);
+  }
+  await sessionTimeService.runOneTimeSessionContextRepair(pull.userId);
+});

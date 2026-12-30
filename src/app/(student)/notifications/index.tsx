@@ -21,6 +21,7 @@ export default function NotificationsScreen() {
   const {
     notifications,
     unreadCount,
+    isLoading,
     refresh,
     markAsRead,
     markAllAsRead,
@@ -47,12 +48,26 @@ export default function NotificationsScreen() {
   const handleSelectCategory = (catId: string) => {
     const cat = catId as NotificationCategory;
     setSelectedCat(cat);
-    filterCategory(cat);
+    void filterCategory(cat);
+  };
+
+  const handleMarkAsRead = async (id: string) => {
+    const res = await markAsRead(id);
+    return res.success;
+  };
+
+  const handleMarkAllAsRead = async () => {
+    await markAllAsRead();
+  };
+
+  const handleClearNotification = async (id: string) => {
+    await clearNotification(id);
   };
 
   const handleNotificationPress = async (item: NotificationItem) => {
     if (!item.read) {
-      await markAsRead(item.id);
+      const ok = await handleMarkAsRead(item.id);
+      if (!ok) return;
     }
     if (item.deepLinkRoute) {
       router.push(item.deepLinkRoute as any);
@@ -67,7 +82,10 @@ export default function NotificationsScreen() {
         rightAction={
           unreadCount > 0 ? (
             <Pressable
-              onPress={markAllAsRead}
+              onPress={() => {
+                void handleMarkAllAsRead();
+              }}
+              disabled={isLoading}
               style={styles.markAllBtn}
               accessibilityRole="button"
               accessibilityLabel="Mark all notifications as read"
@@ -134,7 +152,7 @@ export default function NotificationsScreen() {
                     <Pressable
                       onPress={(e) => {
                         e.stopPropagation?.();
-                        void markAsRead(item.id);
+                        void handleMarkAsRead(item.id);
                       }}
                       accessibilityRole="button"
                       accessibilityLabel={`Mark "${item.title}" as read`}
@@ -148,7 +166,7 @@ export default function NotificationsScreen() {
                   <Pressable
                     onPress={(e) => {
                       e.stopPropagation?.();
-                      void clearNotification(item.id);
+                      void handleClearNotification(item.id);
                     }}
                     accessibilityRole="button"
                     accessibilityLabel={`Clear "${item.title}"`}

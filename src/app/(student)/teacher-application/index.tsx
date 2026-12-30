@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -7,61 +7,85 @@ import {
   Pressable,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, Radius, Typography, Shadows, Spacing } from '../../../constants/theme';
+import { Colors, Radius, Typography, Shadows } from '../../../constants/theme';
 import { Header } from '../../../components/navigation/Header';
 import { Input } from '../../../components/common/Input';
 import { PrimaryButton } from '../../../components/common/PrimaryButton';
 import { SecondaryButton } from '../../../components/common/SecondaryButton';
 import { StatusBadge } from '../../../components/common/StatusBadge';
+import { EmptyState } from '../../../components/common/EmptyState';
+import { OfflineNoticeBar } from '../../../components/common/OfflineNoticeBar';
 import { useAuth } from '../../../context/AuthContext';
 import { useAccessibility } from '../../../context/AccessibilityContext';
 import { useToast } from '../../../context/ToastContext';
+import { useIsOnline } from '../../../hooks/useIsOnline';
 import { teacherService } from '../../../services/teachers/teacherService';
-import { SubjectId, TeacherApplicationStatus, TeacherApplication } from '../../../types';
+import { SubjectId, TeacherApplication } from '../../../types';
 
 export default function TeacherApplicationScreen() {
-  const { user, studentProfile, updateStudentProfile, refreshSessionFromBackend } = useAuth();
+  const { user, refreshSessionFromBackend } = useAuth();
   const { settings } = useAccessibility();
   const { showSuccess, showError } = useToast();
+  const isOnline = useIsOnline();
 
   const [existingApp, setExistingApp] = useState<TeacherApplication | null>(null);
-  const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1); // 1: Eligibility, 2: Form, 3: Review
+  const [loadingInitial, setLoadingInitial] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isReapplying, setIsReapplying] = useState(false);
+  const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
 
   // Eligibility Checklist State
   const [hasCredential, setHasCredential] = useState(false);
   const [pledgeSensorySafe, setPledgeSensorySafe] = useState(false);
   const [understandAdminReview, setUnderstandAdminReview] = useState(false);
 
-  // Form Fields State
+  const userName = user?.name || '';
+  const userEmail = user?.email || '';
+
+  // Form Fields matching CreateTeacherApplicationDto
+  const [fullName, setFullName] = useState(userName);
+  const [email, setEmail] = useState(userEmail);
   const [qualifications, setQualifications] = useState('');
-  const [experienceYears, setExperienceYears] = useState('5');
-  const [specialization, setSpecialization] = useState('');
-  const [teachingStyle, setTeachingStyle] = useState('Gentle, visual, patient, step-by-step with zero pressure');
-  const [availabilityNotes, setAvailabilityNotes] = useState('Weekday afternoons 2:00 PM - 6:00 PM');
+  const [experienceYears, setExperienceYears] = useState('3');
+  const [coverNote, setCoverNote] = useState('');
   const [selectedSubjects, setSelectedSubjects] = useState<SubjectId[]>(['math', 'english']);
 
-  const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
-  const status: TeacherApplicationStatus =
-    studentProfile?.teacherApplicationStatus || 'NOT_APPLIED';
-
-  useEffect(() => {
-    if (user?.id) {
-      teacherService.getApplicationByApplicantId(user.id).then((app) => {
-        if (app) {
-          setExistingApp(app);
-          setQualifications(app.qualifications || '');
-          setExperienceYears(String(app.experienceYears || 5));
-          setSpecialization(app.specialization || '');
-          setTeachingStyle(app.teachingStyle || '');
-          setAvailabilityNotes(app.availabilityNotes || '');
-          setSelectedSubjects(app.subjects || ['math']);
-        }
-      });
+  const loadApplications = useCallback(async () => {
+    if (!isOnline) {
+      setLoadingInitial(false);
+      return;
     }
-  }, [user?.id, status]);
+    setLoadError(null);
+    try {
+      const apps = await teacherService.getMyTeacherApplications();
+      const latest = apps[0] || null;
+      setExistingApp(latest);
+      if (latest) {
+        setFullName(latest.fullName || userName);
+        setEmail(latest.email || userEmail);
+        setQualifications(latest.qualifications || '');
+        setExperienceYears(String(latest.experienceYears ?? 0));
+        setCoverNote(latest.coverNote || '');
+        if (latest.subjects?.length) {
+          setSelectedSubjects(latest.subjects);
+        }
+      }
+    } catch (e: any) {
+      setLoadError(e?.message || 'Could not load your application status.');
+    } finally {
+      setLoadingInitial(false);
+    }
+  }, [isOnline, userName, userEmail]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadApplications();
+    }, [loadApplications])
+  );
 
   const toggleSubject = (s: SubjectId) => {
     if (selectedSubjects.includes(s)) {
@@ -75,73 +99,111 @@ export default function TeacherApplicationScreen() {
 
   const handleStep1Continue = () => {
     if (!hasCredential || !pledgeSensorySafe || !understandAdminReview) {
-      showError('Please check all eligibility requirements and sensory pledge items to proceed.');
+      showError('Please confirm all eligibility requirements to proceed.');
       return;
     }
     setCurrentStep(2);
   };
 
   const handleStep2Continue = () => {
-    if (!qualifications.trim()) {
-      showError('Please enter your degrees, certifications, or credentials.');
+    if (!fullName.trim()) {
+      showError('Please enter your full name.');
       return;
     }
-    if (!specialization.trim()) {
-      showError('Please specify your specialization or focus areas.');
+    if (!email.trim() || !email.includes('@')) {
+      showError('Please enter a valid contact email.');
+      return;
+    }
+    if (!qualifications.trim()) {
+      showError('Please enter your degrees or teaching credentials.');
+      return;
+    }
+    const years = parseInt(experienceYears, 10);
+    if (Number.isNaN(years) || years < 0 || years > 60) {
+      showError('Experience years must be between 0 and 60.');
       return;
     }
     setCurrentStep(3);
   };
 
   const handleSubmit = async () => {
-    setLoading(true);
+    if (!isOnline) {
+      showError('Submitting a teacher application requires an internet connection.');
+      return;
+    }
+    setSubmitting(true);
     try {
       const app = await teacherService.submitTeacherApplication({
-        applicantId: user?.id || '',
-        applicantName: user?.name || 'Learner',
-        applicantEmail: user?.email || '',
+        fullName: fullName.trim(),
+        email: email.trim().toLowerCase(),
         qualifications: qualifications.trim(),
-        experienceYears: parseInt(experienceYears, 10) || 1,
+        experienceYears: Math.max(0, Math.min(60, parseInt(experienceYears, 10) || 0)),
         subjects: selectedSubjects,
-        specialization: specialization.trim(),
-        teachingStyle: teachingStyle.trim(),
-        availabilityNotes: availabilityNotes.trim(),
+        coverNote: coverNote.trim() || undefined,
       });
 
       setExistingApp(app);
-      await updateStudentProfile({ teacherApplicationStatus: 'PENDING' });
-      await refreshSessionFromBackend();
-
-      setLoading(false);
-      showSuccess('Application Submitted! 📋', 'Your application is now pending Admin Web App review.');
-    } catch {
-      setLoading(false);
-      showError('Could not submit application. Your data has been preserved.');
+      setIsReapplying(false);
+      await refreshSessionFromBackend().catch(() => {});
+      showSuccess(
+        'Application Submitted',
+        'Your application is pending Admin review. Your account role has not changed.'
+      );
+    } catch (e: any) {
+      showError(e?.message || 'Could not submit application. Please check your details.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
-  // NOTE (Development): To test the Teacher role, an Admin sets `publicMetadata: { "role": "TEACHER" }`
-  // via the Admin portal/Backend API or manually in Clerk Dashboard -> Users -> Metadata -> Public.
-  // Submitting this form never changes the authenticated user's role.
-
-  const handleReapply = async () => {
-    await updateStudentProfile({
-      teacherApplicationStatus: 'NOT_APPLIED',
-      teacherApplicationReason: undefined,
-    });
+  const handleReapply = () => {
+    setIsReapplying(true);
     setCurrentStep(1);
     setHasCredential(false);
     setPledgeSensorySafe(false);
     setUnderstandAdminReview(false);
   };
 
-  // --------------------------------------------------------------------------
-  // STATE 1: APPROVED
-  // --------------------------------------------------------------------------
-  if (status === 'APPROVED') {
+  if (loadingInitial) {
     return (
       <SafeAreaView style={styles.container} edges={['top']}>
-        <Header title="Teacher Application" subtitle="Verified Lumina Educator" showBack />
+        <Header title="Teacher Application" showBack />
+        <View style={{ padding: 24 }}>
+          <EmptyState
+            title="Loading application status..."
+            message="Checking your submitted educator application."
+          />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <Header title="Teacher Application" showBack />
+        <View style={{ padding: 24 }}>
+          <EmptyState
+            title="Could not check status"
+            message={loadError}
+            actionTitle="Try Again"
+            onAction={() => {
+              setLoadingInitial(true);
+              void loadApplications();
+            }}
+          />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const effectiveStatus = !isReapplying ? existingApp?.status : undefined;
+
+  // STATE 1: APPROVED (by Admin — teacher role provisioned separately by Admin)
+  if (effectiveStatus === 'APPROVED') {
+    return (
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <Header title="Teacher Application" subtitle="Admin Review Complete" showBack />
         <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
           <View style={styles.card}>
             <View style={styles.iconCircleApproved}>
@@ -158,23 +220,23 @@ export default function TeacherApplicationScreen() {
                 { fontSize: Typography.heading.fontSize * settings.textScaleMultiplier },
               ]}
             >
-              Application Approved! 🎉
+              Application Approved
             </Text>
 
             <Text style={styles.bodyText}>
-              Your educator application was approved by the Lumina Administration team. Once your administrator activates your Teacher role in Clerk, sign back in (or refresh your session) to open the Teacher portal.
+              An administrator approved your educator application. Teacher accounts are provisioned by an administrator; once activated on your account, refresh your session to enter Teacher mode.
             </Text>
 
             <PrimaryButton
               title="REFRESH ACCOUNT STATUS"
               onPress={async () => {
-                setLoading(true);
-                await refreshSessionFromBackend();
-                setLoading(false);
+                setSubmitting(true);
+                await refreshSessionFromBackend().catch(() => {});
+                setSubmitting(false);
               }}
-              loading={loading}
+              loading={submitting}
               size="large"
-              style={{ marginTop: 20 }}
+              style={{ marginTop: 16 }}
             />
 
             <SecondaryButton
@@ -189,10 +251,8 @@ export default function TeacherApplicationScreen() {
     );
   }
 
-  // --------------------------------------------------------------------------
   // STATE 2: PENDING
-  // --------------------------------------------------------------------------
-  if (status === 'PENDING') {
+  if (effectiveStatus === 'PENDING' && existingApp) {
     return (
       <SafeAreaView style={styles.container} edges={['top']}>
         <Header title="Teacher Application" subtitle="Application Under Review" showBack />
@@ -212,36 +272,34 @@ export default function TeacherApplicationScreen() {
                 { fontSize: Typography.heading.fontSize * settings.textScaleMultiplier },
               ]}
             >
-              Pending Admin Review 📋
+              Pending Admin Review
             </Text>
 
             <Text style={styles.bodyText}>
-              Thank you for applying to support learners on Lumina! Our administration team is reviewing your credentials and sensory pledge. You can continue learning as a student in the meantime.
+              Teachers are verified and provisioned by an administrator. You can continue using Lumina normally while your application is reviewed.
             </Text>
 
-            {existingApp && (
-              <View style={styles.summaryBox}>
-                <Text style={styles.summaryTitle}>SUBMITTED DETAILS</Text>
-                <View style={styles.summaryItem}>
-                  <Text style={styles.summaryLabel}>Qualifications:</Text>
-                  <Text style={styles.summaryVal}>{existingApp.qualifications}</Text>
-                </View>
-                <View style={styles.summaryItem}>
-                  <Text style={styles.summaryLabel}>Specialization:</Text>
-                  <Text style={styles.summaryVal}>{existingApp.specialization}</Text>
-                </View>
-                <View style={styles.summaryItem}>
-                  <Text style={styles.summaryLabel}>Experience:</Text>
-                  <Text style={styles.summaryVal}>{existingApp.experienceYears} Years</Text>
-                </View>
-                <View style={styles.summaryItem}>
-                  <Text style={styles.summaryLabel}>Subjects:</Text>
-                  <Text style={styles.summaryVal}>
-                    {existingApp.subjects.map((s) => s.toUpperCase()).join(', ')}
-                  </Text>
-                </View>
+            <View style={styles.summaryBox}>
+              <Text style={styles.summaryTitle}>SUBMITTED DETAILS</Text>
+              <View style={styles.summaryItem}>
+                <Text style={styles.summaryLabel}>Name:</Text>
+                <Text style={styles.summaryVal}>{existingApp.fullName}</Text>
               </View>
-            )}
+              <View style={styles.summaryItem}>
+                <Text style={styles.summaryLabel}>Qualifications:</Text>
+                <Text style={styles.summaryVal}>{existingApp.qualifications}</Text>
+              </View>
+              <View style={styles.summaryItem}>
+                <Text style={styles.summaryLabel}>Experience:</Text>
+                <Text style={styles.summaryVal}>{existingApp.experienceYears} Years</Text>
+              </View>
+              <View style={styles.summaryItem}>
+                <Text style={styles.summaryLabel}>Subjects:</Text>
+                <Text style={styles.summaryVal}>
+                  {existingApp.subjects.map((s) => s.toUpperCase()).join(', ')}
+                </Text>
+              </View>
+            </View>
 
             <PrimaryButton
               title="RETURN TO PROFILE"
@@ -255,14 +313,11 @@ export default function TeacherApplicationScreen() {
     );
   }
 
-  // --------------------------------------------------------------------------
   // STATE 3: REJECTED
-  // --------------------------------------------------------------------------
-  if (status === 'REJECTED') {
+  if (effectiveStatus === 'REJECTED' && existingApp) {
     const reason =
-      existingApp?.rejectionReason ||
-      studentProfile?.teacherApplicationReason ||
-      'Additional certified special education or clinical documentation required.';
+      existingApp.rejectionReason ||
+      'Additional certified special education or teaching credentials are required.';
 
     return (
       <SafeAreaView style={styles.container} edges={['top']}>
@@ -287,7 +342,7 @@ export default function TeacherApplicationScreen() {
             </Text>
 
             <Text style={styles.bodyText}>
-              Your teacher application was reviewed by the Lumina Admin team. At this time, we are unable to approve your application based on the information provided.
+              Your teacher application was reviewed by the Lumina Admin team. Please review the notes below before re-applying.
             </Text>
 
             <View style={styles.rejectionReasonBox}>
@@ -295,18 +350,12 @@ export default function TeacherApplicationScreen() {
               <Text style={styles.rejectionReasonText}>{reason}</Text>
             </View>
 
-            <View style={styles.criteriaChecklist}>
-              <Text style={styles.criteriaTitle}>Verification Requirements to Review:</Text>
-              <Text style={styles.criteriaItem}>• Accredited teaching credential, degree, or BCBA/SLP certification</Text>
-              <Text style={styles.criteriaItem}>• Documented experience with neurodivergent or autistic learners</Text>
-              <Text style={styles.criteriaItem}>• Commitment to sensory-safe, zero-pressure interaction</Text>
-            </View>
-
             <PrimaryButton
               title="REVISE & RE-APPLY"
               onPress={handleReapply}
+              disabled={!isOnline}
               size="large"
-              style={{ marginTop: 20 }}
+              style={{ marginTop: 12 }}
             />
 
             <SecondaryButton
@@ -321,9 +370,7 @@ export default function TeacherApplicationScreen() {
     );
   }
 
-  // --------------------------------------------------------------------------
-  // STATE 4: APPLICATION WIZARD (NOT_APPLIED / DRAFT)
-  // --------------------------------------------------------------------------
+  // STATE 4: APPLICATION WIZARD
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <Header
@@ -332,13 +379,12 @@ export default function TeacherApplicationScreen() {
           currentStep === 1
             ? 'Eligibility & Pledge'
             : currentStep === 2
-            ? 'Teaching Profile'
-            : 'Review & Submit'
+              ? 'Credentials & Subjects'
+              : 'Review & Submit'
         }`}
         showBack
       />
 
-      {/* Wizard Step Indicator */}
       <View style={styles.stepperWrap}>
         {[1, 2, 3].map((step) => (
           <View key={step} style={styles.stepItem}>
@@ -375,20 +421,26 @@ export default function TeacherApplicationScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        {/* ================= STEP 1: ELIGIBILITY ================= */}
+        {!isOnline ? (
+          <OfflineNoticeBar
+            message="Submitting a teacher application needs an internet connection."
+            style={{ marginBottom: 14 }}
+          />
+        ) : null}
+
         {currentStep === 1 && (
           <View style={styles.card}>
             <View style={styles.infoBanner}>
               <Ionicons name="shield-checkmark" size={24} color={Colors.lavenderDark} style={{ marginRight: 10 }} />
               <View style={{ flex: 1 }}>
-                <Text style={styles.infoTitle}>Lumina Educator Standards</Text>
+                <Text style={styles.infoTitle}>Admin-Provisioned Educator Accounts</Text>
                 <Text style={styles.infoText}>
-                  Every educator on Lumina is verified to ensure sensory-safe, patient, and scientifically sound guidance for neurodivergent learners.
+                  Submitting an application requests an admin review. Educator accounts and roles are provisioned exclusively by Lumina administrators.
                 </Text>
               </View>
             </View>
 
-            <Text style={styles.sectionHeader}>ELIGIBILITY CHECKLIST & PLEDGE</Text>
+            <Text style={styles.sectionHeader}>ELIGIBILITY CHECKLIST</Text>
 
             <Pressable
               onPress={() => setHasCredential(!hasCredential)}
@@ -403,7 +455,7 @@ export default function TeacherApplicationScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.checkTitle}>Accredited Credentials</Text>
                 <Text style={styles.checkDesc}>
-                  I hold an accredited educational degree, special education certification, BCBA, SLP, or verified tutoring qualification.
+                  I hold a relevant degree, special education certification, BCBA, SLP, or verified teaching qualification.
                 </Text>
               </View>
             </Pressable>
@@ -419,9 +471,9 @@ export default function TeacherApplicationScreen() {
                 style={{ marginRight: 12 }}
               />
               <View style={{ flex: 1 }}>
-                <Text style={styles.checkTitle}>Sensory-Safe Teaching Pledge</Text>
+                <Text style={styles.checkTitle}>Calm Teaching Pledge</Text>
                 <Text style={styles.checkDesc}>
-                  I pledge to respect individual learning paces with zero pressure, calm vocal tone, predictable routines, and sensory accommodations.
+                  I commit to calm vocal tone, predictable structure, and sensory-safe guidance for autistic learners.
                 </Text>
               </View>
             </Pressable>
@@ -437,9 +489,9 @@ export default function TeacherApplicationScreen() {
                 style={{ marginRight: 12 }}
               />
               <View style={{ flex: 1 }}>
-                <Text style={styles.checkTitle}>Admin Authorization Process</Text>
+                <Text style={styles.checkTitle}>Admin Provisioning Process</Text>
                 <Text style={styles.checkDesc}>
-                  I understand that submitting this application puts it in PENDING review by the Admin Web App team.
+                  I understand this form submits a review request only and does not grant educator access immediately.
                 </Text>
               </View>
             </Pressable>
@@ -448,50 +500,50 @@ export default function TeacherApplicationScreen() {
               title="CONTINUE TO APPLICATION FORM"
               onPress={handleStep1Continue}
               size="large"
-              style={{ marginTop: 24 }}
             />
           </View>
         )}
 
-        {/* ================= STEP 2: FORM ================= */}
         {currentStep === 2 && (
           <View style={styles.card}>
             <Input
+              label="Full Name"
+              placeholder="e.g. Priya Nair"
+              value={fullName}
+              onChangeText={setFullName}
+            />
+
+            <Input
+              label="Contact Email"
+              placeholder="e.g. priya@example.com"
+              keyboardType="email-address"
+              autoCapitalize="none"
+              value={email}
+              onChangeText={setEmail}
+            />
+
+            <Input
               label="Degrees, Certifications & Credentials"
-              placeholder="e.g. M.Ed. Special Education, BCBA, B.S. Cognitive Science"
+              placeholder="e.g. M.Ed. Special Education, BCBA"
               value={qualifications}
               onChangeText={setQualifications}
             />
 
             <Input
-              label="Years of Experience in Special Education / Tutoring"
+              label="Years of Experience (0–60)"
               placeholder="e.g. 5"
               keyboardType="number-pad"
               value={experienceYears}
               onChangeText={setExperienceYears}
             />
 
-            <Input
-              label="Specialization & Focus Areas"
-              placeholder="e.g. Visual Math, ASD Sensory Routines, Early Literacy"
-              value={specialization}
-              onChangeText={setSpecialization}
-            />
-
-            <Input
-              label="Teaching Approach & Philosophy"
-              placeholder="e.g. Gentle, step-by-step, zero pressure, highly visual"
-              value={teachingStyle}
-              onChangeText={setTeachingStyle}
-            />
-
-            <Text style={styles.sectionLabel}>SUBJECTS YOU ARE QUALIFIED TO TEACH</Text>
+            <Text style={styles.sectionLabel}>SUBJECTS YOU CAN SUPPORT</Text>
             <View style={styles.subjectsRow}>
               {[
                 { id: 'math' as SubjectId, label: 'Mathematics' },
-                { id: 'english' as SubjectId, label: 'English & Literacy' },
+                { id: 'english' as SubjectId, label: 'English' },
                 { id: 'general' as SubjectId, label: 'General Knowledge' },
-                { id: 'lifeskills' as SubjectId, label: 'Life Skills & Routine' },
+                { id: 'lifeskills' as SubjectId, label: 'Life Skills' },
               ].map((sub) => {
                 const isSelected = selectedSubjects.includes(sub.id);
                 return (
@@ -515,10 +567,13 @@ export default function TeacherApplicationScreen() {
             </View>
 
             <Input
-              label="Availability Notes"
-              placeholder="e.g. Monday and Wednesday afternoons 2-6 PM"
-              value={availabilityNotes}
-              onChangeText={setAvailabilityNotes}
+              label="Cover Note (Optional)"
+              placeholder="Share your experience supporting neurodivergent learners..."
+              value={coverNote}
+              onChangeText={setCoverNote}
+              multiline
+              numberOfLines={3}
+              style={{ height: 80, textAlignVertical: 'top' }}
               containerStyle={{ marginTop: 12 }}
             />
 
@@ -526,7 +581,7 @@ export default function TeacherApplicationScreen() {
               title="NEXT: REVIEW APPLICATION"
               onPress={handleStep2Continue}
               size="large"
-              style={{ marginTop: 20 }}
+              style={{ marginTop: 16 }}
             />
 
             <SecondaryButton
@@ -538,17 +593,26 @@ export default function TeacherApplicationScreen() {
           </View>
         )}
 
-        {/* ================= STEP 3: REVIEW ================= */}
         {currentStep === 3 && (
           <View style={styles.card}>
             <Text style={styles.sectionHeader}>APPLICATION SUMMARY</Text>
             <Text style={styles.bodyText}>
-              Please verify your information before submitting to the Lumina Admin Team:
+              Confirm your details before submitting to Lumina administrators:
             </Text>
 
             <View style={styles.reviewBox}>
               <View style={styles.reviewItem}>
-                <Text style={styles.reviewLabel}>Credentials & Degrees:</Text>
+                <Text style={styles.reviewLabel}>Full Name:</Text>
+                <Text style={styles.reviewVal}>{fullName}</Text>
+              </View>
+
+              <View style={styles.reviewItem}>
+                <Text style={styles.reviewLabel}>Email:</Text>
+                <Text style={styles.reviewVal}>{email}</Text>
+              </View>
+
+              <View style={styles.reviewItem}>
+                <Text style={styles.reviewLabel}>Qualifications:</Text>
                 <Text style={styles.reviewVal}>{qualifications}</Text>
               </View>
 
@@ -558,43 +622,31 @@ export default function TeacherApplicationScreen() {
               </View>
 
               <View style={styles.reviewItem}>
-                <Text style={styles.reviewLabel}>Specialization:</Text>
-                <Text style={styles.reviewVal}>{specialization}</Text>
-              </View>
-
-              <View style={styles.reviewItem}>
-                <Text style={styles.reviewLabel}>Teaching Approach:</Text>
-                <Text style={styles.reviewVal}>{teachingStyle}</Text>
-              </View>
-
-              <View style={styles.reviewItem}>
                 <Text style={styles.reviewLabel}>Subjects:</Text>
                 <Text style={styles.reviewVal}>
                   {selectedSubjects.map((s) => s.toUpperCase()).join(', ')}
                 </Text>
               </View>
 
-              <View style={styles.reviewItem}>
-                <Text style={styles.reviewLabel}>Availability:</Text>
-                <Text style={styles.reviewVal}>{availabilityNotes}</Text>
-              </View>
-            </View>
-
-            <View style={styles.pledgeVerifiedRow}>
-              <Ionicons name="shield-checkmark" size={20} color={Colors.primary} style={{ marginRight: 8 }} />
-              <Text style={styles.pledgeVerifiedText}>Sensory-Safe Pledge Verified ✓</Text>
+              {coverNote.trim() ? (
+                <View style={styles.reviewItem}>
+                  <Text style={styles.reviewLabel}>Cover Note:</Text>
+                  <Text style={styles.reviewVal}>{coverNote}</Text>
+                </View>
+              ) : null}
             </View>
 
             <PrimaryButton
               title="SUBMIT APPLICATION FOR REVIEW"
               onPress={handleSubmit}
-              loading={loading}
+              loading={submitting}
+              disabled={!isOnline || submitting}
               size="large"
-              style={{ marginTop: 20 }}
+              style={{ marginTop: 16 }}
             />
 
             <SecondaryButton
-              title="Edit Application Details"
+              title="Edit Details"
               onPress={() => setCurrentStep(2)}
               size="large"
               style={{ marginTop: 10 }}
@@ -760,18 +812,6 @@ const styles = StyleSheet.create({
     ...Typography.body,
     color: Colors.ink,
   },
-  pledgeVerifiedRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: Colors.mintLight,
-    padding: 12,
-    borderRadius: Radius.xl,
-  },
-  pledgeVerifiedText: {
-    ...Typography.caption,
-    fontWeight: '700',
-    color: Colors.mintDark,
-  },
   iconCircleApproved: {
     width: 80,
     height: 80,
@@ -814,21 +854,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 22,
     marginBottom: 16,
-  },
-  approvedHighlights: {
-    backgroundColor: Colors.surfaceMuted,
-    borderRadius: Radius.xl,
-    padding: 14,
-    gap: 10,
-  },
-  highlightRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  highlightText: {
-    ...Typography.body,
-    color: Colors.ink,
-    flex: 1,
   },
   summaryBox: {
     backgroundColor: Colors.surfaceMuted,
@@ -874,23 +899,5 @@ const styles = StyleSheet.create({
     ...Typography.body,
     color: Colors.ink,
     lineHeight: 20,
-  },
-  criteriaChecklist: {
-    backgroundColor: Colors.surfaceMuted,
-    borderRadius: Radius.xl,
-    padding: 14,
-    marginBottom: 10,
-  },
-  criteriaTitle: {
-    ...Typography.caption,
-    fontWeight: '800',
-    color: Colors.ink,
-    marginBottom: 6,
-  },
-  criteriaItem: {
-    ...Typography.caption,
-    color: Colors.textSecondary,
-    lineHeight: 18,
-    marginBottom: 4,
   },
 });

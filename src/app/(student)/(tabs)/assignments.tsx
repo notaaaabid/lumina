@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useCallback, useState } from 'react';
 import {
   View,
   Text,
@@ -8,7 +8,7 @@ import {
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Radius, Typography, Shadows } from '../../../constants/theme';
 import { Header } from '../../../components/navigation/Header';
@@ -17,35 +17,49 @@ import { FilterChips } from '../../../components/navigation/FilterChips';
 import { EmptyState } from '../../../components/common/EmptyState';
 import { ProgressBar } from '../../../components/learning/ProgressBar';
 import { HighlightText } from '../../../components/common/HighlightText';
-import { useAuth } from '../../../context/AuthContext';
 import { useAccessibility } from '../../../context/AccessibilityContext';
 import { assignmentService, isAssignmentVerifiedCompleted } from '../../../services/assignments/assignmentService';
 import { XP_REWARD_RULES } from '../../../services/rewards/xpService';
 import { StudentAssignment } from '../../../types';
 
 export default function StudentAssignmentsScreen() {
-  const { user } = useAuth();
   const { settings } = useAccessibility();
 
   const [assignments, setAssignments] = useState<StudentAssignment[]>([]);
-  const [selectedFilter, setSelectedFilter] = useState<'ALL' | 'PENDING' | 'IN_PROGRESS' | 'COMPLETED'>('ALL');
+  const [selectedFilter, setSelectedFilter] = useState<'ALL' | 'PENDING' | 'SUBMITTED' | 'VERIFIED'>('ALL');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [offlineCacheNotice, setOfflineCacheNotice] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const loadAssignments = async () => {
+  const loadAssignments = useCallback(async () => {
+    setErrorMsg(null);
     try {
-      const data = await assignmentService.getAssignments(user?.id);
-      setAssignments(data);
-    } catch {
+      const res = await assignmentService.fetchAssignments();
+      setAssignments(res.items);
+      setOfflineCacheNotice(res.fromCache && res.error ? res.error : null);
+      if (res.error && !res.fromCache) {
+        setErrorMsg(res.error);
+      }
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not load assignments.');
       setAssignments([]);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  useEffect(() => {
-    loadAssignments();
-  }, [user?.id]);
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      Promise.resolve().then(() => {
+        if (active) void loadAssignments();
+      });
+      return () => {
+        active = false;
+      };
+    }, [loadAssignments])
+  );
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -57,26 +71,28 @@ export default function StudentAssignmentsScreen() {
     { id: 'ALL', label: `All (${assignments.length})` },
     {
       id: 'PENDING',
-      label: `Pending (${assignments.filter((a) => a.status === 'ASSIGNED').length})`,
+      label: `Pending (${assignments.filter((a) => a.status === 'ASSIGNED' || a.status === 'IN_PROGRESS' || a.status === 'REJECTED').length})`,
     },
     {
-      id: 'IN_PROGRESS',
-      label: `In Progress (${assignments.filter((a) => a.status === 'IN_PROGRESS').length})`,
+      id: 'SUBMITTED',
+      label: `Submitted (${assignments.filter((a) => a.status === 'SUBMITTED' || a.status === 'REVIEWED').length})`,
     },
     {
-      id: 'COMPLETED',
-      label: `Completed (${
-        assignments.filter((a) => a.status === 'COMPLETED' || a.status === 'REVIEWED' || a.status === 'SUBMITTED').length
-      })`,
+      id: 'VERIFIED',
+      label: `Verified (${assignments.filter((a) => isAssignmentVerifiedCompleted(a)).length})`,
     },
   ];
 
   const filtered = assignments.filter((a) => {
     if (selectedFilter === 'ALL') return true;
-    if (selectedFilter === 'PENDING') return a.status === 'ASSIGNED';
-    if (selectedFilter === 'IN_PROGRESS') return a.status === 'IN_PROGRESS';
-    if (selectedFilter === 'COMPLETED') {
-      return a.status === 'COMPLETED' || a.status === 'REVIEWED' || a.status === 'SUBMITTED';
+    if (selectedFilter === 'PENDING') {
+      return a.status === 'ASSIGNED' || a.status === 'IN_PROGRESS' || a.status === 'REJECTED';
+    }
+    if (selectedFilter === 'SUBMITTED') {
+      return a.status === 'SUBMITTED' || a.status === 'REVIEWED';
+    }
+    if (selectedFilter === 'VERIFIED') {
+      return isAssignmentVerifiedCompleted(a);
     }
     return true;
   });
@@ -97,6 +113,7 @@ export default function StudentAssignmentsScreen() {
 
   const getProgressPercentage = (status: StudentAssignment['status']) => {
     switch (status) {
+      case 'VERIFIED':
       case 'COMPLETED':
       case 'REVIEWED':
         return 100;
@@ -142,7 +159,23 @@ export default function StudentAssignmentsScreen() {
 
         {/* Assignments List (Practice banner removed per requirement) */}
 
-        {filtered.length === 0 ? (
+        {offlineCacheNotice ? (
+          <View style={{ backgroundColor: Colors.surfaceMuted, borderRadius: Radius.lg, padding: 10, marginBottom: 12 }}>
+            <Text style={{ ...Typography.caption, color: Colors.textSecondary }}>{offlineCacheNotice}</Text>
+          </View>
+        ) : null}
+
+        {errorMsg ? (
+          <EmptyState
+            title="Could not load assignments"
+            message={errorMsg}
+            actionTitle="Try Again"
+            onAction={() => {
+              setLoading(true);
+              void loadAssignments();
+            }}
+          />
+        ) : filtered.length === 0 ? (
           <EmptyState
             title={
               loading
@@ -189,8 +222,10 @@ export default function StudentAssignmentsScreen() {
                       customLabel={
                         isVerified
                           ? 'Verified'
+                          : item.offlinePendingSync
+                          ? 'Saved Offline'
                           : isPendingVerification
-                          ? 'Pending Verification'
+                          ? 'Submitted'
                           : item.status === 'REJECTED'
                           ? 'Needs Revision'
                           : undefined
@@ -230,7 +265,7 @@ export default function StudentAssignmentsScreen() {
                   <View style={styles.feedbackSnippet}>
                     <Ionicons name="chatbubble-ellipses" size={14} color={Colors.lavenderDark} style={{ marginRight: 6 }} />
                     <Text style={styles.feedbackSnippetText} numberOfLines={1}>
-                      Teacher Feedback: "{item.teacherFeedbackNotes}"
+                      Teacher Feedback: &ldquo;{item.teacherFeedbackNotes}&rdquo;
                     </Text>
                   </View>
                 ) : null}

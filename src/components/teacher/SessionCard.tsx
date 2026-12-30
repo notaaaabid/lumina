@@ -10,21 +10,30 @@ import { useAccessibility } from '../../context/AccessibilityContext';
 
 export interface SessionCardProps {
   session: TeacherSession;
-  onJoin: () => void;
+  onReschedule?: () => void;
   onCancel?: () => void;
+  onViewDetails?: () => void;
   onViewFeedback?: () => void;
+  onWriteFeedback?: () => void;
   isTeacherRole?: boolean;
+  offlineDisabled?: boolean;
 }
 
 export const SessionCard: React.FC<SessionCardProps> = ({
   session,
-  onJoin,
+  onReschedule,
   onCancel,
+  onViewDetails,
   onViewFeedback,
+  onWriteFeedback,
   isTeacherRole = false,
+  offlineDisabled = false,
 }) => {
   const { settings } = useAccessibility();
-  const isUpcoming = session.status === 'UPCOMING' || session.status === 'CONFIRMED';
+  const isUpcoming =
+    session.status === 'UPCOMING' ||
+    session.status === 'CONFIRMED' ||
+    session.status === 'RESCHEDULED';
   const isCompleted = session.status === 'COMPLETED';
   const isCancelled = session.status === 'CANCELLED';
 
@@ -79,35 +88,64 @@ export const SessionCard: React.FC<SessionCardProps> = ({
       {/* Action Row */}
       <View style={styles.actionRow}>
         {isUpcoming ? (
-          <>
-            <PrimaryButton
-              title="Join Video Call"
-              onPress={onJoin}
-              size="small"
-              icon={<Ionicons name="videocam" size={18} color="#FFFFFF" />}
-              style={{ flex: 1, marginRight: 8 }}
-            />
+          <View style={styles.upcomingActions}>
+            {onViewDetails ? (
+              <SecondaryButton
+                title="Details"
+                onPress={onViewDetails}
+                size="small"
+                style={{ minWidth: 88 }}
+              />
+            ) : null}
+            {onReschedule ? (
+              <SecondaryButton
+                title="Reschedule"
+                onPress={onReschedule}
+                disabled={offlineDisabled}
+                size="small"
+                style={{ minWidth: 102 }}
+              />
+            ) : null}
             {onCancel ? (
               <SecondaryButton
                 title="Cancel"
                 onPress={onCancel}
+                disabled={offlineDisabled}
                 size="small"
-                style={{ width: 96 }}
+                style={{ minWidth: 82 }}
               />
             ) : null}
-          </>
-        ) : isCompleted && onViewFeedback ? (
-          <PrimaryButton
-            title={session.feedback ? 'View Teacher Feedback' : 'View Session Details'}
-            onPress={onViewFeedback}
-            size="small"
-            variant="purple"
-            icon={<Ionicons name="document-text-outline" size={16} color={Colors.ink} />}
-          />
+          </View>
+        ) : isCompleted ? (
+          <View style={styles.upcomingActions}>
+            {onWriteFeedback && !session.feedback ? (
+              <PrimaryButton
+                title="Write Feedback"
+                onPress={onWriteFeedback}
+                disabled={offlineDisabled}
+                size="small"
+                icon={<Ionicons name="create-outline" size={16} color="#FFFFFF" />}
+                style={{ flex: 1 }}
+              />
+            ) : onViewFeedback ? (
+              <PrimaryButton
+                title={session.feedback ? 'View Session Feedback' : 'View Session Details'}
+                onPress={onViewFeedback}
+                size="small"
+                variant="purple"
+                icon={<Ionicons name="document-text-outline" size={16} color={Colors.ink} />}
+                style={{ flex: 1 }}
+              />
+            ) : (
+              <View style={styles.finishedTag}>
+                <Text style={styles.finishedText}>Session Completed</Text>
+              </View>
+            )}
+          </View>
         ) : (
           <View style={styles.finishedTag}>
             <Text style={styles.finishedText}>
-              {isCancelled ? 'Session Cancelled' : isCompleted ? 'Session Completed' : 'Session Archived'}
+              {isCancelled ? 'Session Cancelled' : 'Session Archived'}
             </Text>
           </View>
         )}
@@ -193,6 +231,13 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     borderTopWidth: 1,
     borderTopColor: Colors.divider,
+  },
+  upcomingActions: {
+    flex: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
   },
   finishedTag: {
     paddingVertical: 4,

@@ -9,24 +9,24 @@ import { useAccessibility } from '../../context/AccessibilityContext';
 export interface StudentCardProps {
   id: string;
   name: string;
-  avatar: string;
+  avatar?: string;
   level: string;
-  streak: number;
   totalXP: number;
-  recentTopic: string;
-  supportArea: string;
+  completedLessonsCount: number;
+  upcomingBookingsCount: number;
+  pendingAssignmentsCount: number;
   onViewProgress: () => void;
   onAssignLearning?: () => void;
 }
 
 export const StudentCard: React.FC<StudentCardProps> = ({
   name,
-  avatar,
+  avatar = '🌱',
   level,
-  streak,
   totalXP,
-  recentTopic,
-  supportArea,
+  completedLessonsCount,
+  upcomingBookingsCount,
+  pendingAssignmentsCount,
   onViewProgress,
   onAssignLearning,
 }) => {
@@ -61,8 +61,8 @@ export const StudentCard: React.FC<StudentCardProps> = ({
 
           <View style={styles.statsRow}>
             <View style={styles.statItem}>
-              <Ionicons name="flame" size={13} color={Colors.butterDark} />
-              <Text style={styles.statText}>{streak}d streak</Text>
+              <Ionicons name="checkmark-circle-outline" size={13} color={Colors.primaryDark} />
+              <Text style={styles.statText}>{completedLessonsCount} lessons</Text>
             </View>
             <Text style={styles.statDot}>•</Text>
             <View style={styles.statItem}>
@@ -74,13 +74,11 @@ export const StudentCard: React.FC<StudentCardProps> = ({
       </View>
 
       <View style={styles.topicBox}>
-        <Text style={styles.topicLabel}>RECENT ACTIVITY</Text>
-        <Text style={styles.topicValue}>{recentTopic}</Text>
-      </View>
-
-      <View style={styles.supportBox}>
-        <Ionicons name="heart" size={12} color={Colors.peachDark} style={{ marginRight: 4 }} />
-        <Text style={styles.supportText}>Focus: {supportArea}</Text>
+        <Text style={styles.topicLabel}>RELATIONSHIP SUMMARY</Text>
+        <Text style={styles.topicValue}>
+          {upcomingBookingsCount} upcoming session{upcomingBookingsCount === 1 ? '' : 's'} •{' '}
+          {pendingAssignmentsCount} pending assignment{pendingAssignmentsCount === 1 ? '' : 's'}
+        </Text>
       </View>
 
       <View style={styles.actionRow}>
@@ -123,11 +121,11 @@ const styles = StyleSheet.create({
     height: 52,
     borderRadius: Radius.full,
     backgroundColor: Colors.mintLight,
-    borderWidth: 1.5,
-    borderColor: Colors.mint,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
+    borderWidth: 1.5,
+    borderColor: Colors.mint,
   },
   avatarText: {
     fontSize: 26,
@@ -139,14 +137,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    marginBottom: 4,
   },
   name: {
     ...Typography.subtitle,
     color: Colors.ink,
+    flex: 1,
   },
   levelBadge: {
     backgroundColor: Colors.lavenderLight,
-    paddingHorizontal: 9,
+    paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: Radius.full,
   },
@@ -159,50 +159,42 @@ const styles = StyleSheet.create({
   statsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 4,
   },
   statItem: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 4,
   },
   statText: {
-    ...Typography.small,
+    ...Typography.caption,
     color: Colors.textSecondary,
-    marginLeft: 3,
+    fontWeight: '600',
   },
   statDot: {
-    marginHorizontal: 6,
+    marginHorizontal: 8,
     color: Colors.textMuted,
   },
   topicBox: {
     backgroundColor: Colors.surfaceMuted,
     padding: 10,
-    borderRadius: Radius.md,
-    marginBottom: 8,
+    borderRadius: Radius.lg,
+    marginBottom: 12,
   },
   topicLabel: {
     ...Typography.small,
-    color: Colors.textMuted,
     fontSize: 10,
+    fontWeight: '800',
+    color: Colors.textMuted,
+    marginBottom: 2,
   },
   topicValue: {
     ...Typography.caption,
     fontWeight: '700',
     color: Colors.ink,
-    marginTop: 2,
-  },
-  supportBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 14,
-  },
-  supportText: {
-    ...Typography.small,
-    color: Colors.peachDark,
-    fontWeight: '600',
   },
   actionRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     paddingTop: 10,
     borderTopWidth: 1,
     borderTopColor: Colors.divider,

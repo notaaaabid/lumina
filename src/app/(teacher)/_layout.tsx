@@ -5,7 +5,19 @@ import { FloatingTabBar } from '../../components/navigation/FloatingTabBar';
 import { useAuth } from '../../context/AuthContext';
 
 export default function TeacherTabsLayout() {
-  const { isLoaded, isInitialized, isSignedIn, session, role, studentProfile } = useAuth();
+  const {
+    isLoaded,
+    isInitialized,
+    isSignedIn,
+    session,
+    role,
+    studentProfile,
+    accountDisabled,
+  } = useAuth();
+
+  if (accountDisabled) {
+    return <Redirect href="/(auth)/account-disabled" />;
+  }
 
   if (!isLoaded || !isInitialized) {
     return null;
@@ -96,6 +108,7 @@ export default function TeacherTabsLayout() {
       <Tabs.Screen name="assignments/create" options={{ href: null }} />
       <Tabs.Screen name="availability/index" options={{ href: null }} />
       <Tabs.Screen name="onboarding" options={{ href: null }} />
+      <Tabs.Screen name="messaging/index" options={{ href: null }} />
       <Tabs.Screen name="messaging/[studentId]" options={{ href: null }} />
       <Tabs.Screen name="students/[id]" options={{ href: null }} />
       <Tabs.Screen name="feedback/create" options={{ href: null }} />

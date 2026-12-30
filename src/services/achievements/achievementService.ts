@@ -320,6 +320,7 @@ class AchievementService {
           userId,
           type: 'ACHIEVEMENT_UNLOCK',
           referenceKey: `achievement:${achId}`,
+          sourceId: achId,
           description: `Unlocked achievement: ${def?.title || achId}`,
         });
 

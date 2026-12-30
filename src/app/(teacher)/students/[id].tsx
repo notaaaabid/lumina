@@ -1,60 +1,105 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView } from 'react-native';
+import React, { useState, useCallback } from 'react';
+import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, Radius, Typography, Shadows, Spacing } from '../../../constants/theme';
+import { Colors, Radius, Typography, Shadows } from '../../../constants/theme';
 import { Header } from '../../../components/navigation/Header';
 import { PrimaryButton } from '../../../components/common/PrimaryButton';
 import { SecondaryButton } from '../../../components/common/SecondaryButton';
-import { ProgressBar } from '../../../components/learning/ProgressBar';
 import { EmptyState } from '../../../components/common/EmptyState';
-import { useAuth } from '../../../context/AuthContext';
-import { useAccessibility } from '../../../context/AccessibilityContext';
-import { teacherService, AuthorizedStudent } from '../../../services/teachers/teacherService';
+import { OfflineNoticeBar } from '../../../components/common/OfflineNoticeBar';
+import { useIsOnline } from '../../../hooks/useIsOnline';
+import { teacherService, TeacherStudentDetail } from '../../../services/teachers/teacherService';
+import { SubjectId } from '../../../types';
+
+const SUBJECT_NAMES: Record<SubjectId, string> = {
+  math: 'Mathematics',
+  english: 'English',
+  general: 'General Knowledge',
+  lifeskills: 'Life Skills',
+};
 
 export default function TeacherStudentDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const studentId = id || 'usr_student_alex_01';
+  const studentId = id || '';
+  const isOnline = useIsOnline();
 
-  const { user } = useAuth();
-  const { settings } = useAccessibility();
-
-  const [student, setStudent] = useState<AuthorizedStudent | null>(null);
+  const [detail, setDetail] = useState<TeacherStudentDetail | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const teacherId = user?.id || 'usr_teacher_sarah_01';
-
-  useEffect(() => {
-    teacherService.getAuthorizedStudentById(teacherId, studentId).then((res) => {
-      setStudent(res);
+  const loadDetail = useCallback(async () => {
+    if (!studentId || !isOnline) {
       setLoading(false);
-    });
-  }, [teacherId, studentId]);
+      return;
+    }
+    setErrorMsg(null);
+    try {
+      const res = await teacherService.getMyStudentDetail(studentId);
+      setDetail(res);
+    } catch (e: any) {
+      setErrorMsg(e?.message || 'Could not load student details.');
+      setDetail(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [studentId, isOnline]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadDetail();
+    }, [loadDetail])
+  );
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await loadDetail();
+    setRefreshing(false);
+  };
 
   if (loading) {
     return (
       <SafeAreaView style={styles.container} edges={['top']}>
         <Header title="Student Profile" showBack />
         <View style={styles.centerLoading}>
-          <Text style={styles.loadingText}>Verifying authorization & loading records...</Text>
+          <Text style={styles.loadingText}>Loading student progress...</Text>
         </View>
       </SafeAreaView>
     );
   }
 
-  // Unauthorized or Not Found State
-  if (!student) {
+  if (!isOnline) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <Header title="Student Profile" showBack />
+        <View style={{ padding: 20 }}>
+          <OfflineNoticeBar
+            message="Viewing student progress requires an internet connection."
+            style={{ marginBottom: 16 }}
+          />
+          <SecondaryButton
+            title="Return to Roster"
+            onPress={() => router.replace('/(teacher)/students')}
+            size="medium"
+          />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (errorMsg || !detail) {
     return (
       <SafeAreaView style={styles.container} edges={['top']}>
         <Header title="Student Profile" showBack />
         <View style={styles.unauthWrap}>
           <View style={styles.lockCircle}>
-            <Ionicons name="lock-closed" size={48} color={Colors.red} />
+            <Ionicons name="lock-closed" size={44} color={Colors.red} />
           </View>
-          <Text style={styles.unauthTitle}>Access Restricted</Text>
+          <Text style={styles.unauthTitle}>Access Unavailable</Text>
           <Text style={styles.unauthDesc}>
-            You do not have an active educational authorization for this student. Student records and accommodations are protected by Lumina privacy boundaries.
+            {errorMsg || 'This student record could not be loaded.'}
           </Text>
           <PrimaryButton
             title="RETURN TO STUDENT ROSTER"
@@ -67,39 +112,56 @@ export default function TeacherStudentDetailScreen() {
     );
   }
 
+  const { student, perSubjectProgress, recentAttemptsSummary } = detail;
+
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <Header title="Student Profile" subtitle="Authorized Educational Summary" showBack />
+      <Header title="Student Profile" subtitle="Persisted Learning Summary" showBack />
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        {/* Student Top Summary */}
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />
+        }
+      >
+        {/* Student Summary Card */}
         <View style={styles.card}>
           <View style={styles.topRow}>
             <View style={styles.avatarWrap}>
-              <Text style={{ fontSize: 36 }}>{student.avatar}</Text>
+              <Text style={{ fontSize: 32 }}>🌱</Text>
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.name}>{student.name}</Text>
               <Text style={styles.subText}>
-                Level: {student.level} • {student.streak}-Day Streak
+                Level: {student.learningLevel} • Daily Goal: {student.dailyGoalMinutes} min
               </Text>
               <View style={styles.pillRow}>
                 <View style={styles.pill}>
-                  <Text style={styles.pillText}>{student.totalXP} Total XP</Text>
+                  <Text style={styles.pillText}>{student.totalXp} Total XP</Text>
                 </View>
                 <View style={[styles.pill, { backgroundColor: Colors.skyLight }]}>
                   <Text style={[styles.pillText, { color: Colors.skyDark }]}>
-                    {student.completedLessons} Lessons Finished
+                    {student.onboardingAssessmentCompleted ? 'Assessed' : 'Onboarding Pending'}
                   </Text>
                 </View>
               </View>
             </View>
           </View>
 
+          {student.goals.length > 0 ? (
+            <View style={styles.goalsBox}>
+              <Text style={styles.goalsTitle}>LEARNING GOALS</Text>
+              <Text style={styles.goalsText}>{student.goals.join(' • ')}</Text>
+            </View>
+          ) : null}
+
           <View style={styles.actionRow}>
             <PrimaryButton
               title="ASSIGN TASK"
-              onPress={() => router.push(`/(teacher)/assignments/create?studentId=${student.id}` as any)}
+              onPress={() =>
+                router.push(`/(teacher)/assignments/create?studentId=${student.id}` as any)
+              }
               size="small"
               style={{ flex: 1, marginRight: 8 }}
             />
@@ -107,58 +169,75 @@ export default function TeacherStudentDetailScreen() {
               title="Message"
               onPress={() => router.push(`/(teacher)/messaging/${student.id}` as any)}
               size="small"
-              style={{ width: 100 }}
+              style={{ width: 110 }}
             />
           </View>
         </View>
 
-        {/* Sensory Profile & Learning Preferences */}
+        {/* Per-Subject Progress */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Sensory Learning Accommodations</Text>
-          {student.accommodations.map((acc, idx) => (
-            <View key={idx} style={styles.prefRow}>
-              <Ionicons name="checkmark-circle" size={18} color={Colors.primary} style={{ marginRight: 8 }} />
-              <Text style={styles.prefText}>{acc}</Text>
-            </View>
-          ))}
+          <Text style={styles.cardTitle}>Subject Progress</Text>
+          {perSubjectProgress.length === 0 ? (
+            <EmptyState
+              title="No lesson activity yet"
+              message="Completed and in-progress lessons will appear here."
+            />
+          ) : (
+            perSubjectProgress.map((item) => (
+              <View key={item.subjectId} style={styles.progressItem}>
+                <View style={styles.progressLabelRow}>
+                  <Text style={styles.progressName}>
+                    {SUBJECT_NAMES[item.subjectId] || item.subjectId}
+                  </Text>
+                  <Text style={styles.progressVal}>
+                    {item.completedCount} done • {item.inProgressCount} in progress
+                    {item.avgScorePercent !== null ? ` • Avg ${item.avgScorePercent}%` : ''}
+                  </Text>
+                </View>
+              </View>
+            ))
+          )}
         </View>
 
-        {/* Subject Progress Breakdown */}
+        {/* Recent Practice Accuracy & Weak Topics */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Curriculum Mastery</Text>
+          <Text style={styles.cardTitle}>Recent Activity Summary</Text>
+          {recentAttemptsSummary.totalAttempts === 0 ? (
+            <Text style={styles.subText}>No practice activity attempts recorded yet.</Text>
+          ) : (
+            <>
+              <View style={styles.metricsStrip}>
+                <View style={styles.metricMini}>
+                  <Text style={styles.metricMiniVal}>{recentAttemptsSummary.totalAttempts}</Text>
+                  <Text style={styles.metricMiniLabel}>Attempts</Text>
+                </View>
+                <View style={styles.metricMini}>
+                  <Text style={styles.metricMiniVal}>{recentAttemptsSummary.accuracyPercent}%</Text>
+                  <Text style={styles.metricMiniLabel}>Accuracy</Text>
+                </View>
+                <View style={styles.metricMini}>
+                  <Text style={styles.metricMiniVal}>
+                    {recentAttemptsSummary.firstTryAccuracyPercent}%
+                  </Text>
+                  <Text style={styles.metricMiniLabel}>First-Try</Text>
+                </View>
+              </View>
 
-          <View style={styles.progressItem}>
-            <View style={styles.progressLabelRow}>
-              <Text style={styles.progressName}>Mathematics</Text>
-              <Text style={styles.progressVal}>{student.curriculumProgress.math}%</Text>
-            </View>
-            <ProgressBar progressPercent={student.curriculumProgress.math} color={Colors.sky} height={8} />
-          </View>
-
-          <View style={styles.progressItem}>
-            <View style={styles.progressLabelRow}>
-              <Text style={styles.progressName}>English & Literacy</Text>
-              <Text style={styles.progressVal}>{student.curriculumProgress.english}%</Text>
-            </View>
-            <ProgressBar progressPercent={student.curriculumProgress.english} color={Colors.lavender} height={8} />
-          </View>
-
-          <View style={styles.progressItem}>
-            <View style={styles.progressLabelRow}>
-              <Text style={styles.progressName}>Life Skills & Routine</Text>
-              <Text style={styles.progressVal}>{student.curriculumProgress.lifeskills}%</Text>
-            </View>
-            <ProgressBar progressPercent={student.curriculumProgress.lifeskills} color={Colors.peach} height={8} />
-          </View>
-        </View>
-
-        {/* Confidential Clinical / Teacher Notes */}
-        <View style={[styles.card, { borderColor: Colors.lavender }]}>
-          <View style={styles.notesHeader}>
-            <Ionicons name="lock-closed" size={16} color={Colors.lavenderDark} style={{ marginRight: 6 }} />
-            <Text style={styles.notesTitle}>Confidential Teacher Notes</Text>
-          </View>
-          <Text style={styles.notesDesc}>{student.privateClinicalNotes}</Text>
+              {recentAttemptsSummary.weakTopics.length > 0 ? (
+                <View style={{ marginTop: 14 }}>
+                  <Text style={styles.goalsTitle}>TOPICS TO SUPPORT</Text>
+                  {recentAttemptsSummary.weakTopics.map((wt) => (
+                    <View key={wt.topic} style={styles.weakTopicRow}>
+                      <Text style={styles.weakTopicName}>{wt.topic}</Text>
+                      <Text style={styles.weakTopicMeta}>
+                        {wt.firstTryAccuracyPercent}% first-try ({wt.attemptsCount} attempts)
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+            </>
+          )}
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -224,11 +303,11 @@ const styles = StyleSheet.create({
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 16,
+    marginBottom: 14,
   },
   avatarWrap: {
-    width: 64,
-    height: 64,
+    width: 60,
+    height: 60,
     borderRadius: Radius.full,
     backgroundColor: Colors.mintLight,
     alignItems: 'center',
@@ -248,6 +327,7 @@ const styles = StyleSheet.create({
   },
   pillRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
     marginTop: 8,
   },
@@ -263,6 +343,24 @@ const styles = StyleSheet.create({
     color: Colors.lavenderDark,
     fontSize: 10,
   },
+  goalsBox: {
+    backgroundColor: Colors.surfaceMuted,
+    padding: 10,
+    borderRadius: Radius.lg,
+    marginBottom: 14,
+  },
+  goalsTitle: {
+    ...Typography.small,
+    fontSize: 10,
+    fontWeight: '800',
+    color: Colors.textMuted,
+    marginBottom: 4,
+  },
+  goalsText: {
+    ...Typography.caption,
+    color: Colors.ink,
+    fontWeight: '600',
+  },
   actionRow: {
     flexDirection: 'row',
     paddingTop: 12,
@@ -274,23 +372,15 @@ const styles = StyleSheet.create({
     color: Colors.ink,
     marginBottom: 12,
   },
-  prefRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  prefText: {
-    ...Typography.body,
-    color: Colors.textSecondary,
-    flex: 1,
-  },
   progressItem: {
-    marginBottom: 14,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.divider,
   },
   progressLabelRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 6,
+    alignItems: 'center',
   },
   progressName: {
     ...Typography.caption,
@@ -299,22 +389,44 @@ const styles = StyleSheet.create({
   },
   progressVal: {
     ...Typography.small,
-    fontWeight: '800',
+    fontWeight: '700',
     color: Colors.textSecondary,
   },
-  notesHeader: {
+  metricsStrip: {
     flexDirection: 'row',
+    gap: 10,
+  },
+  metricMini: {
+    flex: 1,
+    backgroundColor: Colors.surfaceMuted,
+    borderRadius: Radius.lg,
+    padding: 12,
     alignItems: 'center',
-    marginBottom: 8,
   },
-  notesTitle: {
-    ...Typography.subtitle,
-    color: Colors.lavenderDark,
-  },
-  notesDesc: {
-    ...Typography.body,
+  metricMiniVal: {
+    ...Typography.title,
     color: Colors.ink,
-    lineHeight: 22,
-    fontStyle: 'italic',
+  },
+  metricMiniLabel: {
+    ...Typography.small,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  weakTopicRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.divider,
+  },
+  weakTopicName: {
+    ...Typography.caption,
+    fontWeight: '700',
+    color: Colors.ink,
+  },
+  weakTopicMeta: {
+    ...Typography.small,
+    color: Colors.textSecondary,
   },
 });

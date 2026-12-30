@@ -4,12 +4,25 @@ import { useAuth } from '../../context/AuthContext';
 import { learningService } from '../../services/learning/learningService';
 
 export default function StudentStackLayout() {
-  const { isLoaded, isInitialized, isSignedIn, session, user, role, teacherProfile } = useAuth();
+  const {
+    isLoaded,
+    isInitialized,
+    isSignedIn,
+    session,
+    user,
+    role,
+    teacherProfile,
+    accountDisabled,
+  } = useAuth();
 
   useEffect(() => {
     if (!isLoaded || !isInitialized || !isSignedIn || !user?.id || role !== 'STUDENT') return;
     learningService.recordQualifyingAppOpen(user.id).catch(() => {});
   }, [isLoaded, isInitialized, isSignedIn, user?.id, role]);
+
+  if (accountDisabled) {
+    return <Redirect href="/(auth)/account-disabled" />;
+  }
 
   if (!isLoaded || !isInitialized) {
     return null;
@@ -49,6 +62,7 @@ export default function StudentStackLayout() {
       <Stack.Screen name="assessment/index" options={{ headerShown: false }} />
       <Stack.Screen name="ai/assistant" options={{ headerShown: false }} />
       <Stack.Screen name="notifications/index" options={{ headerShown: false }} />
+      <Stack.Screen name="messaging/index" options={{ headerShown: false }} />
       <Stack.Screen name="messaging/[teacherId]" options={{ headerShown: false }} />
       <Stack.Screen name="settings/account" options={{ headerShown: false }} />
       <Stack.Screen name="settings/accessibility" options={{ headerShown: false }} />

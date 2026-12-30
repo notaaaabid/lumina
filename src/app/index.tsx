@@ -5,8 +5,20 @@ import { Colors, Shadows, Radius } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 
 export default function AppEntry() {
-  const { isLoaded, isInitialized, isSignedIn, session, role, studentProfile, teacherProfile } =
-    useAuth();
+  const {
+    isLoaded,
+    isInitialized,
+    isSignedIn,
+    session,
+    role,
+    studentProfile,
+    teacherProfile,
+    accountDisabled,
+  } = useAuth();
+
+  if (accountDisabled) {
+    return <Redirect href="/(auth)/account-disabled" />;
+  }
 
   if (isLoaded && isInitialized) {
     if (role === 'ADMIN') {

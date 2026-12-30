@@ -1,19 +1,29 @@
 // ============================================================================
 // LUMINA TEACHER SERVICE
-// Teacher Discovery, Active Filtering, Appointed Relationships, and Booking
+// Online-only teacher discovery, slots, teacher portal endpoints, and
+// admin-reviewed teacher applications (never modifies user roles locally).
 // ============================================================================
 
 import {
-  TeacherProfile,
+  AccountStatus,
+  LearningLevel,
   SubjectId,
   TeacherApplication,
-  TeacherApplicationStatus,
-  AccountStatus,
+  TeacherProfile,
 } from '../../types';
 import { getItem, setItem, StorageKeys } from '../../lib/storage';
-import { request } from '../../lib/apiClient';
-import { authService } from '../auth/authService';
-import { sessionService } from '../sessions/sessionService';
+import { isDeviceOnline, request } from '../../lib/apiClient';
+import {
+  fromBackendLearningLevel,
+  fromBackendSubject,
+  toBackendSubject,
+} from '../../utils/learningMappings';
+import {
+  DEFAULT_APP_TIMEZONE,
+  format24HourTimeRange,
+  formatCalendarDayLabel,
+  getLocalDateKey,
+} from '../../utils/dateTime';
 
 export interface TeacherListItem {
   id: string;
@@ -30,13 +40,125 @@ export interface TeacherListItem {
   availableToday?: boolean;
   nextSlotText?: string;
   about?: string;
+  qualifications?: string;
   availableDays: string[];
   isActive: boolean;
   status?: 'ACTIVE' | 'INACTIVE';
   accountStatus?: AccountStatus;
 }
 
-// Keep empty by default so unpopulated backends never render hardcoded mock teachers.
+export interface BackendAvailableSlot {
+  day: string;
+  startTime: string;
+  endTime: string;
+  scheduledStart: string;
+  scheduledEnd: string;
+  slotMinutes: number;
+}
+
+export interface BookingDateOption {
+  id: string; // YYYY-MM-DD
+  label: string;
+  subText: string;
+}
+
+export interface BookingSlotOption {
+  id: string;
+  day: string;
+  startTime: string; // HH:mm:ss
+  endTime: string; // HH:mm:ss
+  scheduledStart: string;
+  scheduledEnd: string;
+  slotMinutes: number;
+  time: string; // 24-hour HH:mm - HH:mm IST
+  available: boolean;
+}
+
+export interface TeacherAvailabilityResult {
+  dates: BookingDateOption[];
+  slotsByDay: Record<string, BookingSlotOption[]>;
+  slots: BookingSlotOption[];
+  fromServer: boolean;
+  networkError?: boolean;
+  notFound?: boolean;
+  error?: string;
+}
+
+export interface TeacherDashboardStats {
+  activeStudentsCount: number;
+  upcomingSessionsCount: number;
+  pendingAssignmentsCount: number;
+  averageFeedbackScore: number | null;
+  feedbackCount: number;
+}
+
+export interface TeacherStudentListItem {
+  id: string;
+  name: string;
+  learningLevel: LearningLevel;
+  totalXp: number;
+  upcomingBookingsCount: number;
+  pendingAssignmentsCount: number;
+  completedLessonsCount: number;
+}
+
+export interface TeacherStudentSubjectProgress {
+  subjectId: SubjectId;
+  completedCount: number;
+  inProgressCount: number;
+  avgScorePercent: number | null;
+}
+
+export interface WeakTopicSummary {
+  topic: string;
+  attemptsCount: number;
+  firstTryCorrectCount: number;
+  firstTryAccuracyPercent: number;
+  avgResponseTimeMs: number;
+}
+
+export interface TeacherStudentDetail {
+  student: {
+    id: string;
+    name: string;
+    learningLevel: LearningLevel;
+    dailyGoalMinutes: number;
+    goals: string[];
+    onboardingAssessmentCompleted: boolean;
+    totalXp: number;
+  };
+  perSubjectProgress: TeacherStudentSubjectProgress[];
+  recentAttemptsSummary: {
+    totalAttempts: number;
+    correctAttempts: number;
+    firstTryCorrectAttempts: number;
+    accuracyPercent: number;
+    firstTryAccuracyPercent: number;
+    weakTopics: WeakTopicSummary[];
+  };
+}
+
+export interface TeacherAvailabilityWindow {
+  id?: string;
+  teacherId?: string;
+  weekday: number | null;
+  specificDay: string | null;
+  startTime: string;
+  endTime: string;
+  slotMinutes: number;
+  isActive: boolean;
+}
+
+export interface PutTeacherAvailabilityInput {
+  weekday?: number | null;
+  specificDay?: string | null;
+  startTime: string;
+  endTime: string;
+  slotMinutes?: number;
+  isActive?: boolean;
+}
+
+// Kept empty so unpopulated backends never display mock teachers.
 export const MOCK_TEACHERS: TeacherListItem[] = [];
 
 export function isTeacherActive(teacher: Partial<TeacherListItem> & Record<string, any>): boolean {
@@ -53,426 +175,652 @@ export function isTeacherActive(teacher: Partial<TeacherListItem> & Record<strin
   if (typeof activeFlag === 'boolean') {
     return activeFlag;
   }
-  return false;
+  return true;
 }
 
 function normalizeTeacher(raw: Record<string, any>): TeacherListItem {
   const active = isTeacherActive(raw);
-  const rawSubjects = Array.isArray(raw.subjects) ? raw.subjects : [];
-  const rawDays = Array.isArray(raw.availableDays)
-    ? raw.availableDays
-    : Array.isArray(raw.available_days)
-    ? raw.available_days
-    : [];
+  const rawSubjects = Array.isArray(raw.subjects)
+    ? raw.subjects
+    : Array.isArray(raw.specializations)
+      ? raw.specializations
+      : [];
+  const subjects = rawSubjects
+    .map((s) => fromBackendSubject(String(s)))
+    .filter(Boolean);
+  const qualifications =
+    typeof raw.qualifications === 'string' && raw.qualifications.trim()
+      ? raw.qualifications.trim()
+      : typeof raw.qualification === 'string' && raw.qualification.trim()
+        ? raw.qualification.trim()
+        : undefined;
 
   return {
     id: String(raw.id || raw.userId || raw.user_id || ''),
-    name: String(raw.name || 'Teacher'),
-    title: String(raw.title || raw.qualification || ''),
+    name: String(raw.name || 'Lumina Educator'),
+    title: qualifications || String(raw.title || 'Certified Educator'),
     avatar: String(raw.avatar || raw.profileImage || raw.profile_image || '👩‍🏫'),
-    specialization: String(raw.specialization || ''),
+    specialization: String(raw.specialization || qualifications || ''),
+    qualifications,
     experienceYears:
       typeof raw.experienceYears === 'number'
         ? raw.experienceYears
         : typeof raw.experience_years === 'number'
-        ? raw.experience_years
-        : undefined,
+          ? raw.experience_years
+          : undefined,
     teachingStyle: raw.teachingStyle || raw.teaching_style || undefined,
-    subjects: rawSubjects as SubjectId[],
+    subjects,
     rating: typeof raw.rating === 'number' && raw.rating > 0 ? raw.rating : undefined,
     totalReviews:
-      typeof raw.totalReviews === 'number'
-        ? raw.totalReviews
-        : typeof raw.total_reviews === 'number'
-        ? raw.total_reviews
-        : undefined,
-    hourlyRate:
-      typeof raw.hourlyRate === 'number'
-        ? raw.hourlyRate
-        : typeof raw.hourly_rate === 'number'
-        ? raw.hourly_rate
-        : undefined,
-    availableToday:
-      typeof raw.availableToday === 'boolean'
-        ? raw.availableToday
-        : typeof raw.available_today === 'boolean'
-        ? raw.available_today
-        : undefined,
-    nextSlotText: raw.nextSlotText || raw.next_slot_text || undefined,
-    about: raw.about || raw.bio || undefined,
-    availableDays: rawDays,
+      typeof raw.totalReviews === 'number' ? raw.totalReviews : undefined,
+    about:
+      typeof raw.bio === 'string' && raw.bio.trim()
+        ? raw.bio.trim()
+        : typeof raw.about === 'string' && raw.about.trim()
+          ? raw.about.trim()
+          : undefined,
+    availableDays: Array.isArray(raw.availableDays) ? raw.availableDays : [],
     isActive: active,
     status: active ? 'ACTIVE' : 'INACTIVE',
     accountStatus: (raw.accountStatus || raw.account_status) as AccountStatus | undefined,
   };
 }
 
-function extractTeacherArray(payload: any): Record<string, any>[] | null {
+function extractArray(payload: any): Record<string, any>[] | null {
   if (Array.isArray(payload)) return payload;
   if (payload && typeof payload === 'object') {
-    if (Array.isArray(payload.teachers)) return payload.teachers;
     if (Array.isArray(payload.items)) return payload.items;
+    if (Array.isArray(payload.teachers)) return payload.teachers;
     if (Array.isArray(payload.data)) return payload.data;
   }
   return null;
 }
 
-export interface AuthorizedStudent {
-  id: string;
-  name: string;
-  avatar: string;
-  level: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
-  streak: number;
-  totalXP: number;
-  completedLessons: number;
-  recentTopic: string;
-  supportArea: string;
-  curriculumProgress: {
-    math: number;
-    english: number;
-    lifeskills: number;
+function normalizeApplication(raw: Record<string, any>): TeacherApplication {
+  const rawSubjects = Array.isArray(raw.subjects) ? raw.subjects : [];
+  return {
+    id: String(raw.id || ''),
+    userId: typeof raw.userId === 'string' ? raw.userId : undefined,
+    applicantId: typeof raw.userId === 'string' ? raw.userId : undefined,
+    fullName: String(raw.fullName || raw.applicantName || ''),
+    email: String(raw.email || raw.applicantEmail || ''),
+    qualifications: String(raw.qualifications || ''),
+    experienceYears:
+      typeof raw.experienceYears === 'number' ? raw.experienceYears : 0,
+    subjects: rawSubjects.map((s) => fromBackendSubject(String(s))),
+    coverNote: raw.coverNote ?? null,
+    status: (raw.status || 'PENDING') as TeacherApplication['status'],
+    rejectionReason: raw.rejectionReason ?? null,
+    submittedAt: String(raw.createdAt || raw.submittedAt || new Date().toISOString()),
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : undefined,
+    reviewedAt: raw.reviewedAt ?? null,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
   };
-  accommodations: string[];
-  privateClinicalNotes: string;
-}
-
-export const MOCK_AUTHORIZED_STUDENTS_LIST: AuthorizedStudent[] = [
-  {
-    id: 'usr_student_alex_01',
-    name: 'Alex Rivera',
-    avatar: '🌱',
-    level: 'INTERMEDIATE',
-    streak: 5,
-    totalXP: 420,
-    completedLessons: 28,
-    recentTopic: 'Visual Addition with Color Blocks',
-    supportArea: 'Visual Math & Structured Schedules',
-    curriculumProgress: {
-      math: 75,
-      english: 60,
-      lifeskills: 85,
-    },
-    accommodations: [
-      'Visual diagrams and high-contrast color blocks enabled',
-      'Audio question prompts preferred for reading confidence',
-      'Calm sensory breaks every 15 minutes',
-    ],
-    privateClinicalNotes:
-      'Alex thrives when given a preview of the lesson steps beforehand. In our last math consultation, using physical colored objects significantly boosted addition speed and engagement.',
-  },
-  {
-    id: 'usr_student_maya_02',
-    name: 'Maya Patel',
-    avatar: '🎨',
-    level: 'BEGINNER',
-    streak: 3,
-    totalXP: 280,
-    completedLessons: 14,
-    recentTopic: 'Feelings & Descriptive Words',
-    supportArea: 'Emotional Vocabulary & Story Sequencing',
-    curriculumProgress: {
-      math: 40,
-      english: 70,
-      lifeskills: 65,
-    },
-    accommodations: [
-      'Emotion flashcards with clear smiling/calm face icons',
-      'Praise given with gentle auditory chimes',
-    ],
-    privateClinicalNotes:
-      'Maya benefits from predictable sequencing routines. Connect new feelings words with relatable animals.',
-  },
-  {
-    id: 'usr_student_lucas_03',
-    name: 'Lucas Wright',
-    avatar: '🚀',
-    level: 'ADVANCED',
-    streak: 8,
-    totalXP: 680,
-    completedLessons: 42,
-    recentTopic: 'Solar System Patterns & Skip Counting',
-    supportArea: 'Sensory Breaks & Self-Advocacy',
-    curriculumProgress: {
-      math: 90,
-      english: 85,
-      lifeskills: 90,
-    },
-    accommodations: [
-      'Self-initiated break requests respected immediately',
-      'Dark mode / low-glare visual palette',
-    ],
-    privateClinicalNotes:
-      'Lucas loves space exploration themes. Highly capable in pattern recognition; focus on collaborative communication.',
-  },
-];
-
-function applyTeacherFilters(
-  teachers: TeacherListItem[],
-  filters?: {
-    search?: string;
-    subject?: SubjectId;
-    availableTodayOnly?: boolean;
-    activeOnly?: boolean;
-  }
-): TeacherListItem[] {
-  const activeOnly = filters?.activeOnly !== false;
-  let list = activeOnly ? teachers.filter((t) => isTeacherActive(t)) : [...teachers];
-
-  if (filters?.search) {
-    const q = filters.search.toLowerCase();
-    list = list.filter(
-      (t) =>
-        t.name.toLowerCase().includes(q) ||
-        t.specialization.toLowerCase().includes(q) ||
-        (t.teachingStyle || '').toLowerCase().includes(q) ||
-        (t.title || '').toLowerCase().includes(q)
-    );
-  }
-
-  if (filters?.subject) {
-    list = list.filter((t) => t.subjects.includes(filters.subject!));
-  }
-
-  if (filters?.availableTodayOnly) {
-    list = list.filter((t) => t.availableToday === true);
-  }
-
-  return list;
 }
 
 class TeacherService {
-  async getTeachers(filters?: {
+  async fetchTeachers(filters?: {
     search?: string;
     subject?: SubjectId;
-    availableTodayOnly?: boolean;
-    activeOnly?: boolean;
-  }): Promise<TeacherListItem[]> {
-    const token = authService.getCurrentSession()?.token;
-    const activeOnly = filters?.activeOnly !== false;
-    const query = activeOnly ? '?status=ACTIVE' : '';
-
-    const apiRes = await request<any>(`/teachers${query}`, {
-      method: 'GET',
-      token,
-      timeoutMs: 2500,
-    });
-
-    const apiList = !apiRes.error ? extractTeacherArray(apiRes.data) : null;
-    if (apiList !== null) {
-      const normalized = apiList.map(normalizeTeacher).filter((t) => Boolean(t.id));
-      await setItem(StorageKeys.TEACHERS, normalized);
-      return applyTeacherFilters(normalized, filters);
+    page?: number;
+    limit?: number;
+  }): Promise<{
+    items: TeacherListItem[];
+    total: number;
+    offline?: boolean;
+    error?: string;
+  }> {
+    const online = await isDeviceOnline();
+    if (!online) {
+      return {
+        items: [],
+        total: 0,
+        offline: true,
+        error: 'Viewing teachers needs an internet connection. Connect to continue.',
+      };
     }
 
-    const stored = await getItem<Record<string, any>[]>(StorageKeys.TEACHERS, []);
-    const list = (Array.isArray(stored) ? stored : [])
-      .map(normalizeTeacher)
+    const params = new URLSearchParams();
+    if (filters?.search?.trim()) params.set('search', filters.search.trim());
+    if (filters?.subject) params.set('subject', toBackendSubject(filters.subject));
+    if (filters?.page) params.set('page', String(filters.page));
+    if (filters?.limit) params.set('limit', String(filters.limit));
+    const qs = params.toString();
+
+    const apiRes = await request<{
+      items?: Record<string, any>[];
+      total?: number;
+    }>(`/teachers${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+      timeoutMs: 8000,
+    });
+
+    if (apiRes.error) {
+      return {
+        items: [],
+        total: 0,
+        offline: apiRes.status === 0,
+        error: apiRes.error || 'Could not load teachers right now.',
+      };
+    }
+
+    const rawList = extractArray(apiRes.data) || [];
+    const items = rawList
+      .map((item) => normalizeTeacher({ status: 'ACTIVE', ...item }))
       .filter((t) => Boolean(t.id));
 
-    return applyTeacherFilters(list, filters);
-  }
-
-  async getTeacherById(id: string): Promise<TeacherListItem | undefined> {
-    const token = authService.getCurrentSession()?.token;
-    const apiRes = await request<any>(`/teachers/${encodeURIComponent(id)}`, {
-      method: 'GET',
-      token,
-      timeoutMs: 2500,
-    });
-
-    if (!apiRes.error && apiRes.data) {
-      const raw = apiRes.data.teacher || apiRes.data.data || apiRes.data;
-      if (raw && typeof raw === 'object' && (raw.id || raw.userId || raw.user_id)) {
-        return normalizeTeacher(raw);
-      }
-    }
-
-    const stored = await getItem<Record<string, any>[]>(StorageKeys.TEACHERS, []);
-    const normalized = (Array.isArray(stored) ? stored : []).map(normalizeTeacher);
-    return normalized.find((t) => t.id === id);
-  }
-
-  /**
-   * Returns only the student's permanently appointed/assigned teachers.
-   * Never returns general recommended teachers or one-off booked session teachers.
-   */
-  async getAppointedTeachers(
-    studentId?: string,
-    assignedTeacherIds?: string[]
-  ): Promise<TeacherListItem[]> {
-    if (!studentId) return [];
-    const token = authService.getCurrentSession()?.token;
-
-    const apiRes = await request<any>(
-      `/students/${encodeURIComponent(studentId)}/appointed-teachers`,
-      { method: 'GET', token, timeoutMs: 2500 }
-    );
-
-    const apiList = !apiRes.error ? extractTeacherArray(apiRes.data) : null;
-    if (apiList !== null) {
-      return apiList.map(normalizeTeacher).filter((t) => Boolean(t.id));
-    }
-
-    const ids = Array.isArray(assignedTeacherIds) ? assignedTeacherIds.filter(Boolean) : [];
-    if (ids.length === 0) return [];
-
-    const allStored = await getItem<Record<string, any>[]>(StorageKeys.TEACHERS, []);
-    const normalized = (Array.isArray(allStored) ? allStored : []).map(normalizeTeacher);
-    const idSet = new Set(ids);
-    return normalized.filter((t) => idSet.has(t.id));
-  }
-
-  // Teacher -> Authorized Students (Enforces backend authorization boundary)
-  async getAuthorizedStudents(_teacherId: string): Promise<AuthorizedStudent[]> {
-    await new Promise((r) => setTimeout(r, 200));
-    return MOCK_AUTHORIZED_STUDENTS_LIST;
-  }
-
-  async getAuthorizedStudentById(
-    _teacherId: string,
-    studentId: string
-  ): Promise<AuthorizedStudent | null> {
-    await new Promise((r) => setTimeout(r, 200));
-    const student = MOCK_AUTHORIZED_STUDENTS_LIST.find((s) => s.id === studentId);
-    return student || null;
-  }
-
-  async bookSession(bookingData: {
-    teacherId: string;
-    subjectId: SubjectId;
-    dateText: string;
-    timeSlotText: string;
-    studentNotes?: string;
-  }): Promise<{ success: boolean; sessionId?: string; error?: string }> {
-    const session = authService.getCurrentSession();
-    const studentUser = session?.user;
-
-    const apiRes = await request<{ id?: string; sessionId?: string }>('/sessions/book', {
-      method: 'POST',
-      body: {
-        studentId: studentUser?.id,
-        ...bookingData,
-      },
-      token: session?.token,
-      timeoutMs: 2500,
-    });
-
-    if (apiRes.status >= 400 && apiRes.error) {
-      return { success: false, error: apiRes.error };
-    }
-
-    const teacher = await this.getTeacherById(bookingData.teacherId);
-    const sessionId = apiRes.data?.sessionId || apiRes.data?.id || 'sess_' + Date.now();
-
-    await sessionService.addBookedSession({
-      id: sessionId,
-      teacherId: bookingData.teacherId,
-      teacherName: teacher?.name || 'Teacher',
-      teacherAvatar: teacher?.avatar || '👩‍🏫',
-      studentId: studentUser?.id || '',
-      studentName: studentUser?.name || 'Student',
-      studentAvatar: studentUser?.avatar || '🌱',
-      subjectId: bookingData.subjectId,
-      topic: `${bookingData.subjectId.toUpperCase()} Consultation`,
-      date: `${bookingData.dateText} • ${bookingData.timeSlotText}`,
-      rawDate: new Date().toISOString(),
-      durationMinutes: 45,
-      status: 'UPCOMING',
-      meetingRoomId: `room_lumina_${sessionId}`,
-      notes: bookingData.studentNotes,
-    });
-
     return {
-      success: true,
-      sessionId,
+      items,
+      total: typeof apiRes.data?.total === 'number' ? apiRes.data.total : items.length,
     };
   }
 
-  // Teacher Application Request (submitted for Admin review; never modifies user role)
-  async submitTeacherApplication(
-    application: Omit<TeacherApplication, 'id' | 'submittedAt' | 'status'>
-  ): Promise<TeacherApplication> {
-    const token = authService.getCurrentSession()?.token;
-    const apiRes = await request<TeacherApplication>('/teacher-applications', {
-      method: 'POST',
-      body: application,
-      token,
-      timeoutMs: 3000,
+  async getTeachers(filters?: {
+    search?: string;
+    subject?: SubjectId;
+    page?: number;
+    limit?: number;
+  }): Promise<TeacherListItem[]> {
+    const res = await this.fetchTeachers(filters);
+    if (res.error) {
+      throw new Error(res.error);
+    }
+    return res.items;
+  }
+
+  async getTeacherById(id: string): Promise<TeacherListItem | undefined> {
+    const online = await isDeviceOnline();
+    if (!online) {
+      throw new Error('Viewing teacher profiles needs an internet connection. Connect to continue.');
+    }
+
+    const apiRes = await request<Record<string, any>>(
+      `/teachers/${encodeURIComponent(id)}`,
+      {
+        method: 'GET',
+        timeoutMs: 8000,
+      }
+    );
+
+    if (apiRes.status === 404) {
+      return undefined;
+    }
+
+    if (apiRes.status === 403 && apiRes.code === 'ACCOUNT_DISABLED') {
+      return undefined;
+    }
+
+    if (apiRes.error || !apiRes.data) {
+      throw new Error(apiRes.error || 'Could not load teacher details.');
+    }
+
+    const raw = apiRes.data.teacher || apiRes.data.data || apiRes.data;
+    if (raw && typeof raw === 'object' && (raw.id || raw.userId)) {
+      return normalizeTeacher({ status: 'ACTIVE', ...raw });
+    }
+    return undefined;
+  }
+
+  async getTeacherSlots(
+    teacherId: string,
+    fromDay?: string,
+    toDay?: string
+  ): Promise<TeacherAvailabilityResult> {
+    const online = await isDeviceOnline();
+    if (!online) {
+      return {
+        dates: [],
+        slotsByDay: {},
+        slots: [],
+        fromServer: false,
+        networkError: true,
+        error: 'Loading available times needs an internet connection. Connect to continue.',
+      };
+    }
+
+    const from = fromDay || getLocalDateKey(new Date(), DEFAULT_APP_TIMEZONE);
+    const params = new URLSearchParams({ from });
+    if (toDay) params.set('to', toDay);
+
+    const apiRes = await request<{
+      teacherId?: string;
+      timezone?: string;
+      from?: string;
+      to?: string;
+      slots?: BackendAvailableSlot[];
+    }>(`/teachers/${encodeURIComponent(teacherId)}/slots?${params.toString()}`, {
+      method: 'GET',
+      timeoutMs: 8000,
     });
 
-    const newApp: TeacherApplication =
-      !apiRes.error && apiRes.data
-        ? apiRes.data
-        : {
-            ...application,
-            id: 'app_' + Date.now(),
-            submittedAt: new Date().toISOString(),
-            status: 'PENDING',
-          };
+    if (apiRes.status === 404) {
+      return {
+        dates: [],
+        slotsByDay: {},
+        slots: [],
+        fromServer: true,
+        notFound: true,
+        error: "This teacher isn't available right now.",
+      };
+    }
 
-    const savedApps = await getItem<TeacherApplication[]>(
-      StorageKeys.TEACHER_APPLICATIONS,
-      []
+    if (apiRes.error || !apiRes.data) {
+      return {
+        dates: [],
+        slotsByDay: {},
+        slots: [],
+        fromServer: false,
+        networkError: apiRes.status === 0 || apiRes.status >= 500,
+        error: apiRes.error || 'Could not load available slots right now.',
+      };
+    }
+
+    const rawSlots = Array.isArray(apiRes.data.slots) ? apiRes.data.slots : [];
+    const slotsByDay: Record<string, BookingSlotOption[]> = {};
+    const flatSlots: BookingSlotOption[] = [];
+
+    for (const s of rawSlots) {
+      if (!s?.day || !s?.startTime || !s?.endTime) continue;
+      const option: BookingSlotOption = {
+        id: `${s.day}_${s.startTime}_${s.endTime}`,
+        day: s.day,
+        startTime: s.startTime,
+        endTime: s.endTime,
+        scheduledStart: s.scheduledStart,
+        scheduledEnd: s.scheduledEnd,
+        slotMinutes: typeof s.slotMinutes === 'number' ? s.slotMinutes : 30,
+        time: format24HourTimeRange(s.startTime, s.endTime),
+        available: true,
+      };
+      if (!slotsByDay[s.day]) slotsByDay[s.day] = [];
+      slotsByDay[s.day].push(option);
+      flatSlots.push(option);
+    }
+
+    const dates: BookingDateOption[] = Object.keys(slotsByDay)
+      .sort()
+      .map((day) => ({
+        id: day,
+        label: formatCalendarDayLabel(day, DEFAULT_APP_TIMEZONE),
+        subText: `${slotsByDay[day].length} open`,
+      }));
+
+    return {
+      dates,
+      slotsByDay,
+      slots: flatSlots,
+      fromServer: true,
+    };
+  }
+
+  async getAppointedTeachers(studentId?: string): Promise<TeacherListItem[]> {
+    if (!studentId) return [];
+    const online = await isDeviceOnline();
+    if (!online) return [];
+
+    const apiRes = await request<any>(
+      `/students/${encodeURIComponent(studentId)}/appointed-teachers`,
+      { method: 'GET', timeoutMs: 5000 }
     );
-    await setItem(StorageKeys.TEACHER_APPLICATIONS, [newApp, ...savedApps]);
 
-    return newApp;
+    const apiList = !apiRes.error ? extractArray(apiRes.data) : null;
+    if (!apiList) return [];
+
+    return apiList
+      .map((item) => normalizeTeacher({ status: 'ACTIVE', ...item }))
+      .filter((t) => Boolean(t.id));
   }
 
-  async getLatestTeacherApplication(
-    applicantId: string
-  ): Promise<TeacherApplication | null> {
-    const savedApps = await getItem<TeacherApplication[]>(
-      StorageKeys.TEACHER_APPLICATIONS,
-      []
+  // --------------------------------------------------------------------------
+  // TEACHER SELF-SERVICE ENDPOINTS (ONLINE-ONLY)
+  // --------------------------------------------------------------------------
+
+  async getMyDashboard(): Promise<TeacherDashboardStats> {
+    const online = await isDeviceOnline();
+    if (!online) {
+      throw new Error('Teacher dashboard requires an internet connection.');
+    }
+
+    const apiRes = await request<TeacherDashboardStats>('/teachers/me/dashboard', {
+      method: 'GET',
+      timeoutMs: 8000,
+    });
+
+    if (apiRes.error || !apiRes.data) {
+      throw new Error(apiRes.error || 'Could not load dashboard metrics.');
+    }
+
+    return apiRes.data;
+  }
+
+  async getMyStudents(): Promise<TeacherStudentListItem[]> {
+    const online = await isDeviceOnline();
+    if (!online) {
+      throw new Error('Student list requires an internet connection.');
+    }
+
+    const apiRes = await request<{ items?: Record<string, any>[] }>(
+      '/teachers/me/students',
+      {
+        method: 'GET',
+        timeoutMs: 8000,
+      }
     );
-    return savedApps.find((a) => a.applicantId === applicantId) || null;
+
+    if (apiRes.error || !apiRes.data) {
+      throw new Error(apiRes.error || 'Could not load your students.');
+    }
+
+    const rawItems = Array.isArray(apiRes.data.items) ? apiRes.data.items : [];
+    return rawItems.map((row) => ({
+      id: String(row.id || ''),
+      name: String(row.name || 'Student'),
+      learningLevel: fromBackendLearningLevel(String(row.learningLevel || 'BEGINNER')),
+      totalXp: typeof row.totalXp === 'number' ? row.totalXp : 0,
+      upcomingBookingsCount:
+        typeof row.upcomingBookingsCount === 'number' ? row.upcomingBookingsCount : 0,
+      pendingAssignmentsCount:
+        typeof row.pendingAssignmentsCount === 'number' ? row.pendingAssignmentsCount : 0,
+      completedLessonsCount:
+        typeof row.completedLessonsCount === 'number' ? row.completedLessonsCount : 0,
+    }));
   }
 
-  async getApplicationByApplicantId(
-    applicantId: string
-  ): Promise<TeacherApplication | null> {
-    return this.getLatestTeacherApplication(applicantId);
+  async getMyStudentDetail(studentId: string): Promise<TeacherStudentDetail> {
+    const online = await isDeviceOnline();
+    if (!online) {
+      throw new Error('Student details require an internet connection.');
+    }
+
+    const apiRes = await request<Record<string, any>>(
+      `/teachers/me/students/${encodeURIComponent(studentId)}`,
+      {
+        method: 'GET',
+        timeoutMs: 8000,
+      }
+    );
+
+    if (apiRes.status === 403) {
+      throw new Error(
+        'You do not have an active booking or assignment relationship with this student.'
+      );
+    }
+    if (apiRes.status === 404) {
+      throw new Error('Student record not found.');
+    }
+    if (apiRes.error || !apiRes.data) {
+      throw new Error(apiRes.error || 'Could not load student details.');
+    }
+
+    const rawStudent = apiRes.data.student || {};
+    const rawProgress = Array.isArray(apiRes.data.perSubjectProgress)
+      ? apiRes.data.perSubjectProgress
+      : [];
+    const rawAttempts = apiRes.data.recentAttemptsSummary || {};
+    const rawWeak = Array.isArray(rawAttempts.weakTopics) ? rawAttempts.weakTopics : [];
+
+    return {
+      student: {
+        id: String(rawStudent.id || studentId),
+        name: String(rawStudent.name || 'Student'),
+        learningLevel: fromBackendLearningLevel(
+          String(rawStudent.learningLevel || 'BEGINNER')
+        ),
+        dailyGoalMinutes:
+          typeof rawStudent.dailyGoalMinutes === 'number' ? rawStudent.dailyGoalMinutes : 15,
+        goals: Array.isArray(rawStudent.goals) ? rawStudent.goals.map(String) : [],
+        onboardingAssessmentCompleted: Boolean(rawStudent.onboardingAssessmentCompleted),
+        totalXp: typeof rawStudent.totalXp === 'number' ? rawStudent.totalXp : 0,
+      },
+      perSubjectProgress: rawProgress.map((p: Record<string, any>) => ({
+        subjectId: fromBackendSubject(String(p.subject || 'MATH')),
+        completedCount: typeof p.completedCount === 'number' ? p.completedCount : 0,
+        inProgressCount: typeof p.inProgressCount === 'number' ? p.inProgressCount : 0,
+        avgScorePercent:
+          typeof p.avgScorePercent === 'number' ? p.avgScorePercent : null,
+      })),
+      recentAttemptsSummary: {
+        totalAttempts:
+          typeof rawAttempts.totalAttempts === 'number' ? rawAttempts.totalAttempts : 0,
+        correctAttempts:
+          typeof rawAttempts.correctAttempts === 'number' ? rawAttempts.correctAttempts : 0,
+        firstTryCorrectAttempts:
+          typeof rawAttempts.firstTryCorrectAttempts === 'number'
+            ? rawAttempts.firstTryCorrectAttempts
+            : 0,
+        accuracyPercent:
+          typeof rawAttempts.accuracyPercent === 'number' ? rawAttempts.accuracyPercent : 0,
+        firstTryAccuracyPercent:
+          typeof rawAttempts.firstTryAccuracyPercent === 'number'
+            ? rawAttempts.firstTryAccuracyPercent
+            : 0,
+        weakTopics: rawWeak.map((w: Record<string, any>) => ({
+          topic: String(w.topic || ''),
+          attemptsCount: typeof w.attemptsCount === 'number' ? w.attemptsCount : 0,
+          firstTryCorrectCount:
+            typeof w.firstTryCorrectCount === 'number' ? w.firstTryCorrectCount : 0,
+          firstTryAccuracyPercent:
+            typeof w.firstTryAccuracyPercent === 'number' ? w.firstTryAccuracyPercent : 0,
+          avgResponseTimeMs:
+            typeof w.avgResponseTimeMs === 'number' ? w.avgResponseTimeMs : 0,
+        })),
+      },
+    };
   }
 
-  // Completes teacher onboarding setup
+  async getMyAvailability(): Promise<TeacherAvailabilityWindow[]> {
+    const online = await isDeviceOnline();
+    if (!online) {
+      throw new Error('Loading availability requires an internet connection.');
+    }
+
+    const apiRes = await request<{ items?: TeacherAvailabilityWindow[] }>(
+      '/teachers/me/availability',
+      {
+        method: 'GET',
+        timeoutMs: 8000,
+      }
+    );
+
+    if (apiRes.error || !apiRes.data) {
+      throw new Error(apiRes.error || 'Could not load your availability.');
+    }
+
+    return Array.isArray(apiRes.data.items) ? apiRes.data.items : [];
+  }
+
+  async putMyAvailability(
+    slots: PutTeacherAvailabilityInput[]
+  ): Promise<{ success: boolean; items?: TeacherAvailabilityWindow[]; error?: string }> {
+    const online = await isDeviceOnline();
+    if (!online) {
+      return {
+        success: false,
+        error: 'Saving availability needs an internet connection. Connect to save changes.',
+      };
+    }
+
+    const apiRes = await request<{ items?: TeacherAvailabilityWindow[] }>(
+      '/teachers/me/availability',
+      {
+        method: 'PUT',
+        body: { slots },
+        timeoutMs: 8000,
+      }
+    );
+
+    if (apiRes.error || !apiRes.data) {
+      return {
+        success: false,
+        error: apiRes.error || 'Could not save availability.',
+      };
+    }
+
+    return {
+      success: true,
+      items: Array.isArray(apiRes.data.items) ? apiRes.data.items : [],
+    };
+  }
+
+  async updateMyProfile(updates: {
+    bio?: string | null;
+    specializations?: SubjectId[];
+    qualifications?: string | null;
+    experienceYears?: number | null;
+  }): Promise<{ success: boolean; teacher?: TeacherListItem; error?: string }> {
+    const online = await isDeviceOnline();
+    if (!online) {
+      return {
+        success: false,
+        error: 'Updating your profile needs an internet connection. Connect to save changes.',
+      };
+    }
+
+    const body: Record<string, unknown> = {};
+    if (updates.bio !== undefined) body.bio = updates.bio;
+    if (updates.specializations !== undefined) {
+      body.specializations = updates.specializations.map((s) => toBackendSubject(s));
+    }
+    if (updates.qualifications !== undefined) body.qualifications = updates.qualifications;
+    if (updates.experienceYears !== undefined) body.experienceYears = updates.experienceYears;
+
+    const apiRes = await request<Record<string, any>>('/teachers/me/profile', {
+      method: 'PUT',
+      body,
+      timeoutMs: 8000,
+    });
+
+    if (apiRes.error || !apiRes.data) {
+      return {
+        success: false,
+        error: apiRes.error || 'Could not update teacher profile.',
+      };
+    }
+
+    return {
+      success: true,
+      teacher: normalizeTeacher({ status: 'ACTIVE', ...apiRes.data }),
+    };
+  }
+
+  // --------------------------------------------------------------------------
+  // TEACHER APPLICATION (Submitted for Admin provisioning; never grants role)
+  // --------------------------------------------------------------------------
+
+  async submitTeacherApplication(payload: {
+    fullName: string;
+    email: string;
+    qualifications: string;
+    experienceYears: number;
+    subjects: SubjectId[];
+    coverNote?: string;
+  }): Promise<TeacherApplication> {
+    const online = await isDeviceOnline();
+    if (!online) {
+      throw new Error('Submitting an application needs an internet connection.');
+    }
+
+    const apiRes = await request<Record<string, any>>('/teacher-applications', {
+      method: 'POST',
+      body: {
+        fullName: payload.fullName.trim(),
+        email: payload.email.trim().toLowerCase(),
+        qualifications: payload.qualifications.trim(),
+        experienceYears: Math.max(0, Math.min(60, Math.round(payload.experienceYears))),
+        subjects: payload.subjects.map((s) => toBackendSubject(s)),
+        ...(payload.coverNote?.trim() ? { coverNote: payload.coverNote.trim() } : {}),
+      },
+      timeoutMs: 8000,
+    });
+
+    if (apiRes.error || !apiRes.data) {
+      throw new Error(apiRes.error || 'Could not submit application.');
+    }
+
+    return normalizeApplication(apiRes.data);
+  }
+
+  async getMyTeacherApplications(): Promise<TeacherApplication[]> {
+    const online = await isDeviceOnline();
+    if (!online) {
+      throw new Error('Checking application status needs an internet connection.');
+    }
+
+    const apiRes = await request<{ items?: Record<string, any>[] }>(
+      '/teacher-applications/mine',
+      {
+        method: 'GET',
+        timeoutMs: 8000,
+      }
+    );
+
+    if (apiRes.error || !apiRes.data) {
+      throw new Error(apiRes.error || 'Could not load your applications.');
+    }
+
+    const items = Array.isArray(apiRes.data.items) ? apiRes.data.items : [];
+    return items.map(normalizeApplication);
+  }
+
+  // Kept only for onboarding persistence via backend PUT /teachers/me/profile + availability
   async completeTeacherOnboarding(
     userId: string,
-    profileData: Partial<TeacherProfile>
+    profileData: {
+      bio?: string;
+      specializations: SubjectId[];
+      qualifications?: string;
+      experienceYears?: number;
+      slots: PutTeacherAvailabilityInput[];
+    }
   ): Promise<TeacherProfile> {
-    await new Promise((r) => setTimeout(r, 700));
+    const profileRes = await this.updateMyProfile({
+      bio: profileData.bio ?? null,
+      specializations: profileData.specializations,
+      qualifications: profileData.qualifications ?? null,
+      experienceYears: profileData.experienceYears ?? null,
+    });
+    if (!profileRes.success) {
+      throw new Error(profileRes.error || 'Failed to save teacher profile.');
+    }
 
-    const newProfile: TeacherProfile = {
+    if (profileData.slots.length > 0) {
+      const availRes = await this.putMyAvailability(profileData.slots);
+      if (!availRes.success) {
+        throw new Error(availRes.error || 'Failed to save availability.');
+      }
+    }
+
+    const savedProfile: TeacherProfile = {
       userId,
-      title: profileData.title || 'Verified Lumina Educator',
-      bio: profileData.bio || 'Dedicated educator supporting neurodivergent learners.',
-      specialization: profileData.specialization || 'ASD Structured Learning & Visual Guidance',
-      experienceYears: profileData.experienceYears || 5,
-      teachingStyle:
-        profileData.teachingStyle || 'Gentle, visual, patient, step-by-step with zero pressure',
-      qualifications: profileData.qualifications || ['Certified Learning Specialist'],
-      subjects: profileData.subjects || ['math', 'english'],
-      rating: 5.0,
-      totalReviews: 1,
-      hourlyRate: profileData.hourlyRate || 45,
-      availability: profileData.availability || [
-        {
-          dayOfWeek: 1,
-          dayName: 'Monday',
-          slots: [{ id: 'm1', startTime: '10:00 AM', endTime: '10:45 AM', isBooked: false }],
-        },
-      ],
+      title: profileData.qualifications || 'Verified Lumina Educator',
+      bio: profileData.bio || '',
+      specialization: profileData.qualifications || '',
+      experienceYears: profileData.experienceYears || 0,
+      teachingStyle: '',
+      qualifications: profileData.qualifications ? [profileData.qualifications] : [],
+      subjects: profileData.specializations,
+      rating: profileRes.teacher?.rating || 0,
+      totalReviews: 0,
+      hourlyRate: 0,
+      availability: [],
       sessionPreferences: {
-        videoEnabled: true,
-        preferredDurationMinutes: 45,
-        bufferMinutes: 15,
+        videoEnabled: false,
+        preferredDurationMinutes: 30,
+        bufferMinutes: 0,
         maxStudentsPerDay: 4,
-        ...profileData.sessionPreferences,
       },
       isAcceptingStudents: true,
     };
 
-    return newProfile;
+    return savedProfile;
+  }
+
+  // Keep unused storage cache cleanup helper if called elsewhere
+  async clearTeachersCache(): Promise<void> {
+    const current = await getItem<unknown[]>(StorageKeys.TEACHERS, []);
+    if (Array.isArray(current) && current.length > 0) {
+      await setItem(StorageKeys.TEACHERS, []);
+    }
   }
 }
 

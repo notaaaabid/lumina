@@ -1,95 +1,291 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors, Radius, Typography, Shadows, Spacing } from '../../../constants/theme';
+import { Colors, Radius, Typography, Shadows } from '../../../constants/theme';
 import { Header } from '../../../components/navigation/Header';
+import { Input } from '../../../components/common/Input';
 import { PrimaryButton } from '../../../components/common/PrimaryButton';
+import { EmptyState } from '../../../components/common/EmptyState';
+import { OfflineNoticeBar } from '../../../components/common/OfflineNoticeBar';
 import { useToast } from '../../../context/ToastContext';
+import { useIsOnline } from '../../../hooks/useIsOnline';
+import {
+  PutTeacherAvailabilityInput,
+  teacherService,
+} from '../../../services/teachers/teacherService';
 
-interface DaySchedule {
-  day: string;
+const WEEKDAYS: { weekday: number; label: string }[] = [
+  { weekday: 1, label: 'Monday' },
+  { weekday: 2, label: 'Tuesday' },
+  { weekday: 3, label: 'Wednesday' },
+  { weekday: 4, label: 'Thursday' },
+  { weekday: 5, label: 'Friday' },
+  { weekday: 6, label: 'Saturday' },
+  { weekday: 0, label: 'Sunday' },
+];
+
+interface DayState {
+  weekday: number;
+  label: string;
   active: boolean;
-  slots: string[];
+  startTime: string; // HH:mm (24h)
+  endTime: string; // HH:mm (24h)
+  slotMinutes: number;
+}
+
+const DEFAULT_DAYS: DayState[] = WEEKDAYS.map((w) => ({
+  weekday: w.weekday,
+  label: w.label,
+  active: false,
+  startTime: '10:00',
+  endTime: '13:00',
+  slotMinutes: 30,
+}));
+
+function toHHmm(value?: string | null): string {
+  if (!value) return '10:00';
+  const match = /^(\d{2}:\d{2})/.exec(value.trim());
+  return match ? match[1] : '10:00';
+}
+
+function isValid24HourHHmm(value: string): boolean {
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(value.trim());
 }
 
 export default function TeacherAvailabilityScreen() {
-  const [schedule, setSchedule] = useState<DaySchedule[]>([
-    { day: 'Monday', active: true, slots: ['10:00 AM - 10:45 AM', '02:00 PM - 02:45 PM', '04:00 PM - 04:45 PM'] },
-    { day: 'Tuesday', active: false, slots: ['11:00 AM - 11:45 AM'] },
-    { day: 'Wednesday', active: true, slots: ['09:30 AM - 10:15 AM', '01:00 PM - 01:45 PM', '03:30 PM - 04:15 PM'] },
-    { day: 'Thursday', active: false, slots: ['02:00 PM - 02:45 PM'] },
-    { day: 'Friday', active: true, slots: ['11:00 AM - 11:45 AM', '02:30 PM - 03:15 PM'] },
-  ]);
-
+  const [days, setDays] = useState<DayState[]>(DEFAULT_DAYS);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const { showSuccess } = useToast();
+  const isOnline = useIsOnline();
 
-  const toggleDay = (dayName: string) => {
-    setSchedule((prev) =>
-      prev.map((d) => (d.day === dayName ? { ...d, active: !d.active } : d))
+  const loadAvailability = useCallback(async () => {
+    if (!isOnline) {
+      setLoading(false);
+      return;
+    }
+    setLoadError(null);
+    try {
+      const items = await teacherService.getMyAvailability();
+      const byWeekday = new Map<number, typeof items[number]>();
+      for (const item of items) {
+        if (typeof item.weekday === 'number' && !byWeekday.has(item.weekday)) {
+          byWeekday.set(item.weekday, item);
+        }
+      }
+      setDays(
+        WEEKDAYS.map((w) => {
+          const match = byWeekday.get(w.weekday);
+          return {
+            weekday: w.weekday,
+            label: w.label,
+            active: Boolean(match && match.isActive !== false),
+            startTime: match ? toHHmm(match.startTime) : '10:00',
+            endTime: match ? toHHmm(match.endTime) : '13:00',
+            slotMinutes: match?.slotMinutes || 30,
+          };
+        })
+      );
+    } catch (e: any) {
+      setLoadError(e?.message || 'Could not load availability.');
+    } finally {
+      setLoading(false);
+    }
+  }, [isOnline]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadAvailability();
+    }, [loadAvailability])
+  );
+
+  const toggleDay = (weekday: number) => {
+    if (!isOnline) return;
+    setDays((prev) =>
+      prev.map((d) => (d.weekday === weekday ? { ...d, active: !d.active } : d))
     );
   };
 
-  const handleSave = () => {
+  const updateField = (
+    weekday: number,
+    patch: Partial<Pick<DayState, 'startTime' | 'endTime' | 'slotMinutes'>>
+  ) => {
+    setDays((prev) =>
+      prev.map((d) => (d.weekday === weekday ? { ...d, ...patch } : d))
+    );
+  };
+
+  const handleSave = async () => {
+    if (!isOnline) {
+      setSaveNotice('Editing availability needs an internet connection. Connect to save changes.');
+      return;
+    }
+
+    const activeDays = days.filter((d) => d.active);
+    for (const d of activeDays) {
+      if (!isValid24HourHHmm(d.startTime) || !isValid24HourHHmm(d.endTime)) {
+        setSaveNotice(`${d.label}: Please enter 24-hour HH:mm times (e.g. 09:00 and 13:00).`);
+        return;
+      }
+      if (d.startTime >= d.endTime) {
+        setSaveNotice(`${d.label}: End time must be after start time.`);
+        return;
+      }
+    }
+
+    const slots: PutTeacherAvailabilityInput[] = activeDays.map((d) => ({
+      weekday: d.weekday,
+      startTime: d.startTime.trim(),
+      endTime: d.endTime.trim(),
+      slotMinutes: d.slotMinutes,
+      isActive: true,
+    }));
+
+    setSaveNotice(null);
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
-      showSuccess('Availability Saved! ⏱️', 'Students can now book your active time slots.');
-      router.back();
-    }, 600);
+    const res = await teacherService.putMyAvailability(slots);
+    setSaving(false);
+
+    if (!res.success) {
+      setSaveNotice(res.error || 'Could not save availability.');
+      return;
+    }
+
+    showSuccess('Availability Saved!', 'Students can now book your 24-hour IST time slots.');
+    router.back();
   };
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <Header title="Manage Availability" subtitle="Set weekly consultation time slots" showBack />
+      <Header
+        title="Manage Availability"
+        subtitle="Weekly 24-hour IST schedule (Asia/Kolkata)"
+        showBack
+      />
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        {/* Buffer Info Box */}
         <View style={styles.bufferBox}>
           <Ionicons name="time" size={20} color={Colors.lavenderDark} style={{ marginRight: 8 }} />
           <Text style={styles.bufferText}>
-            15-minute sensory buffer automatically added between sessions.
+            All windows use 24-hour time in Asia/Kolkata (for example 09:00 to 13:00, or 14:00 to 17:30).
           </Text>
         </View>
 
-        {schedule.map((d) => (
-          <View key={d.day} style={styles.dayCard}>
-            <View style={styles.dayHeader}>
-              <Text style={styles.dayName}>{d.day}</Text>
-              <Pressable
-                onPress={() => toggleDay(d.day)}
-                style={[styles.toggleBtn, d.active && styles.toggleBtnActive]}
-              >
-                <Text style={[styles.toggleText, d.active && { color: '#FFFFFF' }]}>
-                  {d.active ? 'Active' : 'Off'}
-                </Text>
-              </Pressable>
-            </View>
+        {!isOnline ? (
+          <OfflineNoticeBar
+            message="Editing availability needs an internet connection. Connect to update your slots."
+            style={{ marginBottom: 14 }}
+          />
+        ) : saveNotice ? (
+          <OfflineNoticeBar message={saveNotice} style={{ marginBottom: 14 }} />
+        ) : null}
 
-            {d.active ? (
-              <View style={styles.slotsList}>
-                {d.slots.map((slot, sIdx) => (
-                  <View key={sIdx} style={styles.slotPill}>
-                    <Ionicons name="calendar-outline" size={14} color={Colors.textSecondary} style={{ marginRight: 6 }} />
-                    <Text style={styles.slotText}>{slot}</Text>
+        {loading ? (
+          <EmptyState
+            title="Loading availability..."
+            message="Fetching your weekly teaching windows."
+          />
+        ) : loadError ? (
+          <EmptyState
+            title="Could not load availability"
+            message={loadError}
+            actionTitle="Try Again"
+            onAction={() => {
+              setLoading(true);
+              void loadAvailability();
+            }}
+          />
+        ) : (
+          <>
+            {days.map((d) => (
+              <View key={d.weekday} style={styles.dayCard}>
+                <View style={styles.dayHeader}>
+                  <Text style={styles.dayName}>{d.label}</Text>
+                  <Pressable
+                    onPress={() => toggleDay(d.weekday)}
+                    disabled={!isOnline}
+                    style={[
+                      styles.toggleBtn,
+                      d.active && styles.toggleBtnActive,
+                      !isOnline && { opacity: 0.5 },
+                    ]}
+                  >
+                    <Text style={[styles.toggleText, d.active && { color: '#FFFFFF' }]}>
+                      {d.active ? 'Active' : 'Off'}
+                    </Text>
+                  </Pressable>
+                </View>
+
+                {d.active ? (
+                  <View style={{ marginTop: 4 }}>
+                    <View style={styles.timeInputsRow}>
+                      <View style={{ flex: 1 }}>
+                        <Input
+                          label="Start (24h)"
+                          placeholder="09:00"
+                          value={d.startTime}
+                          onChangeText={(txt) => updateField(d.weekday, { startTime: txt })}
+                          editable={isOnline}
+                        />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Input
+                          label="End (24h)"
+                          placeholder="13:00"
+                          value={d.endTime}
+                          onChangeText={(txt) => updateField(d.weekday, { endTime: txt })}
+                          editable={isOnline}
+                        />
+                      </View>
+                    </View>
+
+                    <Text style={styles.durationLabel}>SLOT LENGTH</Text>
+                    <View style={styles.durationRow}>
+                      {[30, 45, 60].map((mins) => {
+                        const selected = d.slotMinutes === mins;
+                        return (
+                          <Pressable
+                            key={mins}
+                            onPress={() => updateField(d.weekday, { slotMinutes: mins })}
+                            disabled={!isOnline}
+                            style={[
+                              styles.durationPill,
+                              selected && styles.durationPillActive,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.durationText,
+                                selected && { color: '#FFFFFF', fontWeight: '800' },
+                              ]}
+                            >
+                              {mins} min
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
                   </View>
-                ))}
+                ) : (
+                  <Text style={styles.dayOffText}>No consultation hours scheduled</Text>
+                )}
               </View>
-            ) : (
-              <Text style={styles.dayOffText}>No consultation hours scheduled</Text>
-            )}
-          </View>
-        ))}
+            ))}
 
-        <PrimaryButton
-          title="SAVE AVAILABILITY"
-          onPress={handleSave}
-          loading={saving}
-          size="large"
-          style={{ marginTop: 12 }}
-        />
+            <PrimaryButton
+              title="SAVE AVAILABILITY"
+              onPress={handleSave}
+              loading={saving}
+              disabled={!isOnline || saving}
+              size="large"
+              style={{ marginTop: 12 }}
+            />
+          </>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -156,22 +352,36 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: Colors.textSecondary,
   },
-  slotsList: {
+  timeInputsRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  durationLabel: {
+    ...Typography.small,
+    fontWeight: '800',
+    color: Colors.textMuted,
+    marginBottom: 6,
+  },
+  durationRow: {
+    flexDirection: 'row',
     gap: 8,
   },
-  slotPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  durationPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: Radius.full,
     backgroundColor: Colors.surfaceMuted,
-    padding: 10,
-    borderRadius: Radius.lg,
     borderWidth: 1,
     borderColor: Colors.border,
   },
-  slotText: {
-    ...Typography.caption,
-    fontWeight: '700',
+  durationPillActive: {
+    backgroundColor: Colors.ink,
+    borderColor: Colors.ink,
+  },
+  durationText: {
+    ...Typography.small,
     color: Colors.ink,
+    fontWeight: '700',
   },
   dayOffText: {
     ...Typography.caption,
